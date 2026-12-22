@@ -60,6 +60,7 @@ interface Host {
   openBitmap(id: number, name: string): void;
   readBitmap(id: number, x: number, y: number, width: number, height: number, toWidth: number, toHeight: number): Uint8Array | undefined;
   closeBitmap(id: number): void;
+  makeWash(id: number, url: string): void;
   showCanvas(node: number, width: number, height: number, rgba: Uint8ClampedArray): string;
   /** As a PNG. */
   encodePicture(width: number, height: number, rgba: Uint8ClampedArray): Uint8Array;

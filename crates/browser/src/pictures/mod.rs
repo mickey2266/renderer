@@ -1,5 +1,6 @@
 mod copies;
 mod decode;
+mod wash;
 
 use crate::net::{Client, Request, Stack};
 use crate::threads::PICTURES;
@@ -15,6 +16,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
+pub use wash::{SIZE as WASH_SIZE, Wash};
 
 const UNUSED_BUDGET: usize = 32 << 20;
 /// Past this, a downloaded file is worth decoding once more to store it smaller.
@@ -273,6 +275,17 @@ impl Pictures {
                 }
             });
             done(picture.map(DynamicImage::into_rgba8));
+        });
+    }
+
+    /// The wash of a picture, fetched unless it is on disk.
+    pub fn wash(&self, url: String, widest: u32, done: impl FnOnce(Option<Wash>) + Send + 'static) {
+        let this = self.clone();
+        self.fetch(url, move |loaded| match loaded {
+            Some(loaded) => this.open(&loaded.name, widest, |art| {
+                done(art.map(|art| section(c"wash", || wash::wash(&art))));
+            }),
+            None => done(None),
         });
     }
 
