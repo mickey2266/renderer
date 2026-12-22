@@ -1,0 +1,58 @@
+# This fork's own release: the Apple TV framework alone, for the AIOStreams Apple TV app, which fetches
+# renderer-apple.zip and SHA256SUMS from a release. Upstream's Release workflow builds every platform, and its
+# Android and Linux jobs need V8 releases that only upstream has. A tag tv-* builds and publishes; a manual run
+# only builds, as an artifact.
+name: Apple TV
+
+on:
+  push:
+    tags: ['tv-*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apple-tv:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+      - name: libass and ANGLE
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$(cat libs/version.txt)" -R AIOStreams/libs -p libs-tvos.zip
+          shasum -a 256 -c --ignore-missing libs/SHA256SUMS
+          mkdir -p libs/prebuilt/tvos
+          unzip -q libs-tvos.zip -d libs/prebuilt/tvos
+      - run: npm ci --prefix dom
+      - run: node scripts/sources.mjs
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+      - name: Framework
+        run: |
+          scripts/apple.sh tvos
+          cargo about generate --format json --manifest-path crates/apple/Cargo.toml --target aarch64-apple-ios -o "$RUNNER_TEMP/crates.json"
+          node scripts/licenses.mjs target/apple/licenses.json --renderer "${GITHUB_REF_NAME#tv-}" \
+            --crates "$RUNNER_TEMP/crates.json" --libs libs/prebuilt/tvos/licenses
+          mkdir dist
+          (cd target/apple && zip -qry "$GITHUB_WORKSPACE/dist/renderer-apple.zip" Renderer.xcframework licenses.json)
+          (cd dist && shasum -a 256 renderer-apple.zip > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: renderer-apple-tv
+          path: dist
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/')
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" renderer-apple.zip SHA256SUMS --verify-tag --generate-notes
