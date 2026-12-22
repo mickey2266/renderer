@@ -80,7 +80,10 @@ impl Drop for StackHandle {
 
 impl Stack {
     pub fn new(name: &str, threads: usize, priority: i32) -> Self {
-        let shared = Arc::new(StackJobs { jobs: Mutex::new((Vec::new(), false)), ready: Condvar::new() });
+        let shared = Arc::new(StackJobs {
+            jobs: Mutex::new((Vec::new(), false)),
+            ready: Condvar::new(),
+        });
         for _ in 0..threads {
             let shared = shared.clone();
             let work = move || {
