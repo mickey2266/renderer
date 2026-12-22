@@ -54,6 +54,10 @@ static NSIndexPath *middle(void) {
   if (!(self = [super initWithFrame:frame collectionViewLayout:[PosterLayout new]])) return nil;
   self.backgroundColor = UIColor.clearColor;
   self.remembersLastFocusedIndexPath = NO;
+#if TARGET_OS_TV
+  // Its index is over the page, on the right, during fast scrolling.
+  self.indexDisplayMode = UIScrollViewIndexDisplayModeAlwaysHidden;
+#endif
   self.dataSource = self;
   self.delegate = self;
   [self registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"cell"];
@@ -77,9 +81,29 @@ static NSIndexPath *middle(void) {
 - (void)rested {
   NSInteger row = _at.item / kAcross, column = _at.item % kAcross;
   if (!_at || (labs(row - kRows / 2) < 20 && labs(column - kAcross / 2) < 20)) return;
+  [self recentre];
+}
+
+- (void)recentre {
   [self scrollToMiddle];
   [self setNeedsFocusUpdate];
   [self updateFocusIfNeeded];
+}
+
+/*
+ * Quick swipes down a long scroll view turn on tvOS's fast scrolling, which moves focus to an index of its own inside
+ * it, hidden or not (`indexDisplayMode` only hides it). No cell has focus there, so no step reaches the page until
+ * tvOS lets go once the remote rests, a couple of seconds later. Focus on anything of the grid's that isn't a cell is
+ * that index, and the owner replaces the grid, which ends it.
+ */
+- (void)didUpdateFocusInContext:(UIFocusUpdateContext *)context withAnimationCoordinator:(UIFocusAnimationCoordinator *)coordinator {
+  [super didUpdateFocusInContext:context withAnimationCoordinator:coordinator];
+  UIView *next = context.nextFocusedView;
+  if (!next || next == self || ![next isDescendantOfView:self] || [next isKindOfClass:UICollectionViewCell.class]) return;
+  NSLog(@"[renderer] tvOS's fast scrolling took focus (%@); a new focus grid", NSStringFromClass(next.class));
+  void (^taken)(void) = self.onTaken;
+  // After this update: a focus change from inside one is refused.
+  if (taken) dispatch_async(dispatch_get_main_queue(), taken);
 }
 
 - (NSInteger)collectionView:(UICollectionView *)view numberOfItemsInSection:(NSInteger)section {
@@ -101,6 +125,16 @@ static NSIndexPath *middle(void) {
   if (context.focusHeading) self.onStep(context.focusHeading);
   [_rest invalidate];
   __weak FocusGrid *weakSelf = self;
+  /*
+   * Past halfway to an edge, back to the middle at once: swipes move focus several cells at a time, and waiting for the
+   * remote to rest let a quick scroll reach the edge, where Down went nowhere.
+   */
+  NSInteger row = _at.item / kAcross, column = _at.item % kAcross;
+  if (labs(row - kRows / 2) > kRows / 4 || labs(column - kAcross / 2) > kAcross / 4) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [weakSelf recentre];
+    });
+  }
   _rest = [NSTimer scheduledTimerWithTimeInterval:1.5 repeats:NO block:^(NSTimer *t) {
     [weakSelf rested];
   }];
