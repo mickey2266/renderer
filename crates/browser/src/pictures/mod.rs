@@ -1,7 +1,7 @@
 mod copies;
 mod decode;
 
-use crate::net::{Client, Pool, Request};
+use crate::net::{Client, Request, Stack};
 use crate::threads::PICTURES;
 use crate::trace::section;
 use copies::Copies;
@@ -96,8 +96,11 @@ pub struct Pictures {
     store: Arc<Mutex<Store>>,
     cache: Arc<PathBuf>,
     client: Client,
-    fetches: Pool,
-    decodes: Pool,
+    /// Downloads, newest first.
+    fetches: Stack,
+    /// What needs only the disk, newest first: never behind a download.
+    files: Stack,
+    decodes: Stack,
     copies: Copies,
     canvases: Arc<Mutex<HashMap<u32, String>>>,
     /// In device pixels, as nothing is drawn larger.
@@ -116,8 +119,9 @@ impl Pictures {
             store: Default::default(),
             cache: Arc::new(cache.into()),
             client,
-            fetches: Pool::new("pictures", 4, PICTURES),
-            decodes: Pool::new("decoder", 2, PICTURES),
+            fetches: Stack::new("pictures", 4, PICTURES),
+            files: Stack::new("picture files", 2, PICTURES),
+            decodes: Stack::new("decoder", 2, PICTURES),
             copies: Copies::new(),
             canvases: Default::default(),
             screen,
@@ -138,26 +142,37 @@ impl Pictures {
         }
     }
 
-    /// Fetches a picture unless it is on disk.
+    /// Fetches a picture unless it is on disk, which is looked at first, apart from the downloads.
     pub fn fetch(&self, url: String, done: impl FnOnce(Option<Loaded>) + Send + 'static) {
         let this = self.clone();
-        self.fetches.run(move || done(this.find(url)));
+        self.files.run(move || {
+            let name = name_for(&url);
+            if let Some((file, name)) = this.kept(&name) {
+                return done(this.know(name, &file));
+            }
+            let again = this.clone();
+            this.fetches.run(move || done(again.find(url)));
+        });
     }
 
     pub fn recall(&self, name: String, done: impl FnOnce(Option<Loaded>) + Send + 'static) {
         let this = self.clone();
-        self.fetches.run(move || {
+        self.files.run(move || {
             let file = std::fs::read(this.cache.join(&name)).ok();
             done(file.and_then(|file| this.know(name, &file)));
         });
     }
 
+    /// Its file, if it is on disk (an SVG under its own name).
+    fn kept(&self, name: &str) -> Option<(Vec<u8>, String)> {
+        [name.to_string(), format!("{name}.svg")]
+            .into_iter()
+            .find_map(|name| Some((std::fs::read(self.cache.join(&name)).ok()?, name)))
+    }
+
     fn find(&self, url: String) -> Option<Loaded> {
         let name = name_for(&url);
-        let kept = [name.clone(), format!("{name}.svg")]
-            .into_iter()
-            .find_map(|name| Some((std::fs::read(self.cache.join(&name)).ok()?, name)));
-        let found = kept.or_else(|| {
+        let found = self.kept(&name).or_else(|| {
             let answer = section(c"download", || {
                 self.client.send(&Request {
                     method: "GET".into(),
@@ -178,7 +193,7 @@ impl Pictures {
     /// Takes a file the page has.
     pub fn take_file(&self, file: Vec<u8>, done: impl FnOnce(Option<Loaded>) + Send + 'static) {
         let this = self.clone();
-        self.fetches.run(move || {
+        self.files.run(move || {
             let written = this.write(name_for(&file), file);
             done(written.and_then(|(file, name)| this.know(name, &file)));
         });
