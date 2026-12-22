@@ -1,6 +1,10 @@
 #import "FocusGrid.h"
 
 static const NSInteger kRows = 200, kAcross = 200;
+/// While tvOS scrolls fast, the page takes a step this often until it has caught up, and never trails by more rows than
+/// this, or it would go on long after the remote had stopped.
+static const NSTimeInterval kStepEvery = 0.04;
+static const NSInteger kMostBehind = 8;
 static const CGFloat kWidth = 250, kHeight = 375, kGapAcross = 40, kGapDown = 100;
 
 @interface PosterLayout : UICollectionViewLayout
@@ -44,6 +48,9 @@ static const CGFloat kWidth = 250, kHeight = 375, kGapAcross = 40, kGapDown = 10
 @implementation FocusGrid {
   NSIndexPath *_at;
   NSTimer *_rest;
+  /// While tvOS scrolls fast: the row and column the page has been taken to, and the timer that takes it on.
+  NSInteger _toldRow, _toldColumn;
+  NSTimer *_follow;
 }
 
 static NSIndexPath *middle(void) {
@@ -82,6 +89,67 @@ static NSIndexPath *middle(void) {
   [self updateFocusIfNeeded];
 }
 
+/*
+ * Quick swipes down a long scroll view turn on tvOS's fast scrolling: its bar comes up at the right with focus on it,
+ * and scrolls the view itself, until the remote has rested for a couple of seconds. No cell has focus meanwhile, so the
+ * page heard nothing and stood still while the bar went on. The rows the grid goes past are its steps instead. Focus on
+ * anything of the grid's that isn't a cell is that bar.
+ */
+- (void)didUpdateFocusInContext:(UIFocusUpdateContext *)context withAnimationCoordinator:(UIFocusAnimationCoordinator *)coordinator {
+  [super didUpdateFocusInContext:context withAnimationCoordinator:coordinator];
+  BOOL isFast = [self isBar:context.nextFocusedView];
+  if (isFast == (_follow != nil)) return;
+  [_follow invalidate];
+  _follow = nil;
+  if (!isFast) return;
+  // Going back to the middle would take focus from the bar.
+  [_rest invalidate];
+  _toldRow = self.shownRow;
+  _toldColumn = self.shownColumn;
+  __weak FocusGrid *weakSelf = self;
+  _follow = [NSTimer timerWithTimeInterval:kStepEvery repeats:YES block:^(NSTimer *t) {
+    FocusGrid *grid = weakSelf;
+    if (grid.window) [grid follow];
+    else [t invalidate];
+  }];
+  // Also while tvOS tracks a scroll.
+  [NSRunLoop.mainRunLoop addTimer:_follow forMode:NSRunLoopCommonModes];
+}
+
+- (BOOL)isBar:(UIView *)view {
+  return view && view != self && [view isDescendantOfView:self] && ![view isKindOfClass:UICollectionViewCell.class];
+}
+
+/// Where the grid is on the screen, partway through a scroll that tvOS animates too.
+- (CGRect)shown {
+  CALayer *layer = self.layer.presentationLayer;
+  return layer ? layer.bounds : self.bounds;
+}
+
+- (NSInteger)shownRow {
+  return (NSInteger)floor(CGRectGetMidY(self.shown) / (kHeight + kGapDown));
+}
+
+- (NSInteger)shownColumn {
+  return (NSInteger)floor(CGRectGetMidX(self.shown) / (kWidth + kGapAcross));
+}
+
+/// One step of the page towards where the grid is.
+- (void)follow {
+  NSInteger row = self.shownRow, column = self.shownColumn;
+  _toldRow = MAX(row - kMostBehind, MIN(row + kMostBehind, _toldRow));
+  _toldColumn = MAX(column - kMostBehind, MIN(column + kMostBehind, _toldColumn));
+  NSInteger down = row - _toldRow, across = column - _toldColumn;
+  if (!down && !across) return;
+  if (labs(down) >= labs(across)) {
+    _toldRow += down > 0 ? 1 : -1;
+    self.onStep(down > 0 ? UIFocusHeadingDown : UIFocusHeadingUp);
+  } else {
+    _toldColumn += across > 0 ? 1 : -1;
+    self.onStep(across > 0 ? UIFocusHeadingRight : UIFocusHeadingLeft);
+  }
+}
+
 - (NSInteger)collectionView:(UICollectionView *)view numberOfItemsInSection:(NSInteger)section {
   return kRows * kAcross;
 }
@@ -98,7 +166,8 @@ static NSIndexPath *middle(void) {
     withAnimationCoordinator:(UIFocusAnimationCoordinator *)coordinator {
   if (!context.nextFocusedIndexPath) return;
   _at = context.nextFocusedIndexPath;
-  if (context.focusHeading) self.onStep(context.focusHeading);
+  // From the bar onto whichever cell is there is no step: the page has followed it.
+  if (context.focusHeading && ![self isBar:context.previouslyFocusedView]) self.onStep(context.focusHeading);
   [_rest invalidate];
   __weak FocusGrid *weakSelf = self;
   _rest = [NSTimer scheduledTimerWithTimeInterval:1.5 repeats:NO block:^(NSTimer *t) {
