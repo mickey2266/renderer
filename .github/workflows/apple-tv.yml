@@ -1,13 +1,17 @@
 # This fork's own release: the Apple TV framework alone, for the AIOStreams Apple TV app, which fetches
 # renderer-apple.zip and SHA256SUMS from a release. Upstream's Release workflow builds every platform, and its
-# Android and Linux jobs need V8 releases that only upstream has. A tag tv-* builds and publishes; a manual run
-# only builds, as an artifact.
+# Android and Linux jobs need V8 releases that only upstream has. A tag tv-* builds and publishes; so does a manual
+# run given a tag, which the release then creates on the commit built. Without one it only builds, as an artifact.
 name: Apple TV
 
 on:
   push:
     tags: ['tv-*']
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to publish (tv-*), created on this commit; empty builds only
+        required: false
 
 permissions:
   contents: write
@@ -40,7 +44,8 @@ jobs:
         run: |
           scripts/apple.sh tvos
           cargo about generate --format json --manifest-path crates/apple/Cargo.toml --target aarch64-apple-ios -o "$RUNNER_TEMP/crates.json"
-          node scripts/licenses.mjs target/apple/licenses.json --renderer "${GITHUB_REF_NAME#tv-}" \
+          name="${{ inputs.tag || github.ref_name }}"
+          node scripts/licenses.mjs target/apple/licenses.json --renderer "${name#tv-}" \
             --crates "$RUNNER_TEMP/crates.json" --libs libs/prebuilt/tvos/licenses
           mkdir dist
           (cd target/apple && zip -qry "$GITHUB_WORKSPACE/dist/renderer-apple.zip" Renderer.xcframework licenses.json)
@@ -50,9 +55,10 @@ jobs:
           name: renderer-apple-tv
           path: dist
       - name: Publish
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
         working-directory: dist
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" renderer-apple.zip SHA256SUMS --verify-tag --generate-notes
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: gh release create "$TAG" renderer-apple.zip SHA256SUMS --target "$GITHUB_SHA" --generate-notes
