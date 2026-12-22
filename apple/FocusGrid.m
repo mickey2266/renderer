@@ -1,6 +1,11 @@
 #import "FocusGrid.h"
 
 static const NSInteger kRows = 200, kAcross = 200;
+/// Fast scrolling that moves the grid no row in this long is over, or never moved it.
+static const NSTimeInterval kStill = 0.4;
+/// The page's steps come no closer than this while tvOS scrolls fast. What goes by in between is left out, or the page
+/// would go on once the remote had stopped.
+static const NSTimeInterval kSoonest = 0.05;
 static const CGFloat kWidth = 250, kHeight = 375, kGapAcross = 40, kGapDown = 100;
 
 @interface PosterLayout : UICollectionViewLayout
@@ -44,6 +49,12 @@ static const CGFloat kWidth = 250, kHeight = 375, kGapAcross = 40, kGapDown = 10
 @implementation FocusGrid {
   NSIndexPath *_at;
   NSTimer *_rest;
+  /// While tvOS's fast scrolling has focus: the row and column last passed, when the page last took a step, and a timer
+  /// for when the grid is still.
+  BOOL _isFast;
+  NSInteger _passedRow, _passedColumn;
+  NSTimeInterval _stepped;
+  NSTimer *_still;
 }
 
 static NSIndexPath *middle(void) {
@@ -85,6 +96,8 @@ static NSIndexPath *middle(void) {
 }
 
 - (void)recentre {
+  // Asked for just before tvOS's fast scrolling began, which it would end.
+  if (_isFast) return;
   [self scrollToMiddle];
   [self setNeedsFocusUpdate];
   [self updateFocusIfNeeded];
@@ -92,18 +105,58 @@ static NSIndexPath *middle(void) {
 
 /*
  * Quick swipes down a long scroll view turn on tvOS's fast scrolling, which moves focus to an index of its own inside
- * it, hidden or not (`indexDisplayMode` only hides it). No cell has focus there, so no step reaches the page until
- * tvOS lets go once the remote rests, a couple of seconds later. Focus on anything of the grid's that isn't a cell is
- * that index, and the owner replaces the grid, which ends it.
+ * it, hidden or not (`indexDisplayMode` only hides it), and scrolls the view itself. No cell has focus there, so the
+ * page heard nothing and stood still until tvOS let go, a couple of seconds after the remote rests. The rows that go
+ * by are the page's steps instead, and once none do the owner replaces the grid, which ends it. Focus on anything of
+ * the grid's that isn't a cell is that index.
  */
 - (void)didUpdateFocusInContext:(UIFocusUpdateContext *)context withAnimationCoordinator:(UIFocusAnimationCoordinator *)coordinator {
   [super didUpdateFocusInContext:context withAnimationCoordinator:coordinator];
   UIView *next = context.nextFocusedView;
-  if (!next || next == self || ![next isDescendantOfView:self] || [next isKindOfClass:UICollectionViewCell.class]) return;
-  NSLog(@"[renderer] tvOS's fast scrolling took focus (%@); a new focus grid", NSStringFromClass(next.class));
-  void (^taken)(void) = self.onTaken;
-  // After this update: a focus change from inside one is refused.
-  if (taken) dispatch_async(dispatch_get_main_queue(), taken);
+  BOOL isIndex = next && next != self && [next isDescendantOfView:self] && ![next isKindOfClass:UICollectionViewCell.class];
+  if (isIndex == _isFast) return;
+  _isFast = isIndex;
+  [_still invalidate];
+  if (!isIndex) return;
+  NSLog(@"[renderer] tvOS's fast scrolling took focus (%@)", NSStringFromClass(next.class));
+  [_rest invalidate];
+  _passedRow = self.middleRow;
+  _passedColumn = self.middleColumn;
+  [self waitForStill];
+}
+
+- (void)waitForStill {
+  [_still invalidate];
+  __weak FocusGrid *weakSelf = self;
+  _still = [NSTimer timerWithTimeInterval:kStill repeats:NO block:^(NSTimer *t) {
+    FocusGrid *grid = weakSelf;
+    if (grid && grid->_isFast && grid.onTaken) grid.onTaken();
+  }];
+  // Also while tvOS tracks a scroll.
+  [NSRunLoop.mainRunLoop addTimer:_still forMode:NSRunLoopCommonModes];
+}
+
+/// The row and column at the middle of the screen.
+- (NSInteger)middleRow {
+  return (NSInteger)floor(CGRectGetMidY(self.bounds) / (kHeight + kGapDown));
+}
+
+- (NSInteger)middleColumn {
+  return (NSInteger)floor(CGRectGetMidX(self.bounds) / (kWidth + kGapAcross));
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)view {
+  if (!_isFast) return;
+  NSInteger down = self.middleRow - _passedRow, across = self.middleColumn - _passedColumn;
+  if (!down && !across) return;
+  _passedRow += down;
+  _passedColumn += across;
+  [self waitForStill];
+  NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+  if (now - _stepped < kSoonest) return;
+  _stepped = now;
+  self.onStep(labs(down) >= labs(across) ? (down > 0 ? UIFocusHeadingDown : UIFocusHeadingUp)
+                                         : (across > 0 ? UIFocusHeadingRight : UIFocusHeadingLeft));
 }
 
 - (NSInteger)collectionView:(UICollectionView *)view numberOfItemsInSection:(NSInteger)section {
@@ -122,7 +175,10 @@ static NSIndexPath *middle(void) {
     withAnimationCoordinator:(UIFocusAnimationCoordinator *)coordinator {
   if (!context.nextFocusedIndexPath) return;
   _at = context.nextFocusedIndexPath;
-  if (context.focusHeading) self.onStep(context.focusHeading);
+  // Back from the index, onto whichever cell is there, is no step.
+  UIView *was = context.previouslyFocusedView;
+  BOOL isBack = was && [was isDescendantOfView:self] && ![was isKindOfClass:UICollectionViewCell.class];
+  if (context.focusHeading && !isBack) self.onStep(context.focusHeading);
   [_rest invalidate];
   __weak FocusGrid *weakSelf = self;
   /*

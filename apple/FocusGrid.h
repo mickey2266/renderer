@@ -5,8 +5,8 @@
 /// remote rests.
 @interface FocusGrid : UICollectionView
 @property(nonatomic, copy) void (^onStep)(UIFocusHeading heading);
-/// tvOS's fast scrolling moved focus off the cells, to an index of its own that it keeps until the remote rests: the
-/// owner puts a new grid in this one's place, which ends it.
+/// tvOS's fast scrolling has focus on an index of its own, off the cells, and no longer moves the grid: the owner puts a
+/// new grid in this one's place, which ends it, as tvOS would keep focus there until the remote rests.
 @property(nonatomic, copy) void (^onTaken)(void);
 - (instancetype)initWithFrame:(CGRect)frame;
 @end
