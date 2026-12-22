@@ -67,6 +67,9 @@ static NSIndexPath *middle(void) {
 - (instancetype)initWithFrame:(CGRect)frame {
   if (!(self = [super initWithFrame:frame collectionViewLayout:[PosterLayout new]])) return nil;
   self.backgroundColor = UIColor.clearColor;
+  // Nothing of the grid is drawn, as an empty mask lets nothing through. tvOS's fast-scroll bar would show how long the
+  // grid is, not the page. Hidden by `indexDisplayMode` it isn't the same to tvOS, while this it doesn't notice.
+  self.layer.mask = [CALayer layer];
   self.remembersLastFocusedIndexPath = NO;
   self.dataSource = self;
   self.delegate = self;
