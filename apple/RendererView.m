@@ -117,11 +117,7 @@ static void logLine(int level, const char *line) {
   _shape = [self shape];
   __weak RendererView *weakSelf = self;
 #if TARGET_OS_TV
-  _grid = [[FocusGrid alloc] initWithFrame:self.bounds];
-  _grid.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-  _grid.onStep = ^(UIFocusHeading heading) {
-    [weakSelf step:heading];
-  };
+  _grid = [self makeGrid];
   [self addSubview:_grid];
 #else
   _input = [[FieldInput alloc] initWithEdit:^(int kind, uint32_t a, uint32_t b, NSString *text) {
@@ -486,6 +482,30 @@ static const char *keyOfHeading(UIFocusHeading heading, uint32_t *code) {
   if (!key || !_renderer) return;
   renderer_key(_renderer, key, code, true, 0, 0);
   renderer_key(_renderer, key, code, false, 0, 0);
+}
+
+- (FocusGrid *)makeGrid {
+  FocusGrid *grid = [[FocusGrid alloc] initWithFrame:self.bounds];
+  grid.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  __weak RendererView *weakSelf = self;
+  grid.onStep = ^(UIFocusHeading heading) {
+    [weakSelf step:heading];
+  };
+  grid.onStopped = ^{
+    [weakSelf replaceGrid];
+  };
+  return grid;
+}
+
+// The bar of tvOS's fast scrolling goes with the grid it is in, and focus comes to the new one's middle.
+- (void)replaceGrid {
+  FocusGrid *old = _grid;
+  if (!old.superview) return;
+  _grid = [self makeGrid];
+  [self insertSubview:_grid aboveSubview:old];
+  [old removeFromSuperview];
+  [self setNeedsFocusUpdate];
+  [self updateFocusIfNeeded];
 }
 #endif
 
