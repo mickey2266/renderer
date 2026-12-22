@@ -54,6 +54,8 @@ Most of what a React app built for current browsers calls: the DOM with events, 
 
 Where it is built with libass, which the TVs are, and Android with `--libass`, a canvas's `libass` context draws ASS subtitles over a video the app plays.
 
+Its own addition is `artworkWash(url)`, which blurs and darkens a title's art to lie behind a page, on the threads that decode pictures. It resolves to `{ bitmap, tint, panel }`, or null where the art can't be had.
+
 What it lacks:
 
 - Blend modes, conic gradients, and filters other than blurs, shadows and those that change how strong colours are

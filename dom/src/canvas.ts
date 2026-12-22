@@ -63,6 +63,33 @@ export async function createImageBitmap(source: Source): Promise<ImageBitmap> {
   return new ImageBitmap(size.width, size.height, id, null);
 }
 
+/** A title's art blurred and darkened, to lie behind a page. */
+export interface ArtworkWash {
+  bitmap: ImageBitmap;
+  /** The colour along its bottom edge, as `#rrggbb`. */
+  tint: string;
+  /** A dark, quiet shade of its overall colour. */
+  panel: string;
+}
+
+const washing = new Map<number, (wash: ArtworkWash | null) => void>();
+
+expose({
+  hostWash(id: number, width?: number, tint = '', panel = '', rgba?: Uint8Array) {
+    const pixels = rgba && new ImageData(new Uint8ClampedArray(rgba.buffer as ArrayBuffer, rgba.byteOffset, rgba.length), width!);
+    washing.get(id)?.(pixels ? { bitmap: new ImageBitmap(pixels.width, pixels.height, 0, pixels), tint, panel } : null);
+    washing.delete(id);
+  },
+});
+
+/** Made in the host, as a page here has no worker to make it in; null where the art can't be had. */
+export const artworkWash = (url: string) =>
+  new Promise<ArtworkWash | null>((resolve) => {
+    const id = ++lastId;
+    washing.set(id, resolve);
+    host.makeWash(id, new URL(url, document.baseURI).href);
+  });
+
 const canvases = new WeakMap<HTMLCanvasElement, ImageData>();
 const drawn = new Set<HTMLCanvasElement>();
 

@@ -3,7 +3,7 @@ use crate::Field;
 use crate::fields;
 use crate::net::Request;
 use crate::page::{Page, with};
-use crate::pictures::Loaded;
+use crate::pictures::{Loaded, WASH_SIZE};
 use crate::saved::Job;
 use document::{Phase, Shown, Span};
 use script::{Arg, Call, RawCall};
@@ -125,6 +125,7 @@ pub const ALL: &[(&str, Handler)] = &[
     ("loadPicture", load_picture),
     ("preparePicture", prepare_picture),
     ("openBitmap", open_bitmap),
+    ("makeWash", make_wash),
     ("readBitmap", read_bitmap),
     ("closeBitmap", |p, c| drop(p.bitmaps.remove(&c.node(0)))),
     ("showCanvas", show_canvas),
@@ -398,6 +399,26 @@ fn open_bitmap(page: &mut Page, call: &Call) {
                     c"hostBitmap",
                     &[id, width, height].map(|v| Arg::Number(v as f64)),
                 );
+            });
+        });
+}
+
+fn make_wash(page: &mut Page, call: &Call) {
+    let id = call.number(0);
+    let handle = page.handle.clone();
+    page.pictures
+        .wash(call.text(1).into(), WIDEST_BITMAP, move |wash| {
+            handle.answer(move |script| {
+                let mut args = vec![Arg::Number(id)];
+                if let Some(wash) = &wash {
+                    args.extend([
+                        Arg::Number(WASH_SIZE.0 as f64),
+                        Arg::Text(&wash.tint),
+                        Arg::Text(&wash.panel),
+                        Arg::Bytes(&wash.rgba),
+                    ]);
+                }
+                script.call(c"hostWash", &args);
             });
         });
 }
