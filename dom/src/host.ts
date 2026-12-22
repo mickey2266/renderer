@@ -47,6 +47,7 @@ interface Host {
   watchSize(node: number, isWatched: boolean): void;
   matches(node: number, selector: string): boolean;
   closest(node: number, selector: string): number;
+  offsetParent(node: number): number;
   query(within: number, selector: string): number;
   queryAll(within: number, selector: string): number[];
   atPoint(x: number, y: number): number;

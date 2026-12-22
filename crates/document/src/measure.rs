@@ -1,4 +1,5 @@
 use crate::{Document, ROOT};
+use blitz_dom::local_name;
 use blitz_dom::{BaseDocument, Node};
 use blitz_traits::node_id::NodeId;
 use kurbo::{Affine, Rect, Size};
@@ -33,6 +34,19 @@ impl Document {
         self.settle();
         self.id(number)
             .is_some_and(|id| is_displayed(&self.doc, id) && !is_skipped(&self.doc, id))
+    }
+
+    /// Its `offsetParent`: what `offsetLeft` and `offsetTop` are measured from. None for the root and the body, and
+    /// for one not laid out.
+    pub fn offset_parent(&mut self, number: u32) -> Option<u32> {
+        self.settle();
+        let doc: &BaseDocument = &self.doc;
+        let node = doc.get_node(self.id(number)?)?;
+        if number == ROOT || node.data.is_element_with_tag_name(&local_name!("body")) {
+            return None;
+        }
+        node.primary_styles()?;
+        self.number(Some(node.offset_parent()?.id))
     }
 
     pub fn metrics(&mut self, number: u32) -> Metrics {

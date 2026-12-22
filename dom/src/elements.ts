@@ -9,7 +9,7 @@ import { loadedPicture, loadPicture, preparePicture, type Picture } from './pict
 import { pathInApp, runScript } from './scripts';
 import { CSSStyleSheet } from './style';
 import { queueTask, wake } from './tasks';
-import { DocumentFragment } from './tree';
+import { DocumentFragment, nodeOf, numberOf } from './tree';
 
 export class HTMLElement extends Element {
   constructor(tag = 'div') {
@@ -43,8 +43,10 @@ export class HTMLElement extends Element {
   get offsetHeight() {
     return Math.round(metricOf(this, Metric.OffsetHeight));
   }
+  /** What `offsetLeft` and `offsetTop` are measured from: null for the body, as a walk up the parents ends there. */
   get offsetParent(): Element | null {
-    return this.isConnected && this.offsetWidth ? this.ownerDocument!.body : null;
+    const node = numberOf(this);
+    return node ? (nodeOf(host.offsetParent(node)) as Element | null) : null;
   }
 }
 reflect(HTMLElement, { title: 'title', lang: 'lang', dir: 'dir' });

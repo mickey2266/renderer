@@ -100,6 +100,9 @@ pub const ALL: &[(&str, Handler)] = &[
     ("matches", |p, c| {
         c.give_bool(p.document.matches(c.node(0), c.text(1)))
     }),
+    ("offsetParent", |p, c| {
+        give_node(c, p.document.offset_parent(c.node(0)))
+    }),
     ("closest", |p, c| {
         give_node(c, p.document.closest(c.node(0), c.text(1)))
     }),
