@@ -1,4 +1,4 @@
-import { Blob, bytesOf } from './data';
+import { Blob, bytesOf, dataOf } from './data';
 import { Event, EventTarget } from './events';
 import { DOMException } from './exceptions';
 import { expose } from './host';
@@ -186,6 +186,14 @@ export function fetch(input: unknown, init?: RequestInit): Promise<Response> {
     if (signal?.aborted) return reject(signal.reason);
     const blob = blobOf(url);
     if (blob) return resolve(new Response(blob, { headers: { 'content-type': blob.type }, picture: blob.picture }));
+    if (url.startsWith('data:')) {
+      const type = /^data:([^,]*?)(?:;base64)?,/is.exec(url)?.[1] || 'text/plain;charset=US-ASCII';
+      try {
+        const data = dataOf(url);
+        if (data) return resolve(new Response(data.bytes, { headers: { 'content-type': type }, url }));
+      } catch {}
+      return reject(new TypeError('Failed to fetch: a data URL that cannot be read'));
+    }
     if (isInApp(url)) {
       const file = host.read(pathInApp(url));
       return resolve(new Response(file, { status: file ? 200 : 404, url }));
