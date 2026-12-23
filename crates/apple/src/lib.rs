@@ -423,6 +423,11 @@ pub unsafe extern "C" fn renderer_scroll_to_top(running: &Running) {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn renderer_keyboard_closed(running: &Running) {
+    running.page.keyboard_closed();
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn renderer_trim_memory(running: &Running) {
     running.page.trim_memory();
 }

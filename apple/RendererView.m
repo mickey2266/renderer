@@ -31,6 +31,8 @@ static const NSTimeInterval kRepeatInterval = 0.1;
   FocusGrid *_grid;
   /// The system's own, for its full-screen keyboard.
   UITextField *_typing;
+  /// Its Done was pressed, for once it has ended.
+  BOOL _isDone;
 #else
   FieldInput *_input;
   UIScrollView *_statusBarTaps;
@@ -458,13 +460,20 @@ static uint32_t modifiersOf(UIKey *key) {
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
+  _isDone = YES;
   [field resignFirstResponder];
   return NO;
 }
 
+// Done only acts once the text is in: that can move the page to another field, which would take text sent after it.
 - (void)textFieldDidEndEditing:(UITextField *)field {
+  BOOL isDone = _isDone;
+  _isDone = NO;
   [self typed];
   [field removeFromSuperview];
+  if (!_renderer) return;
+  renderer_keyboard_closed(_renderer);
+  if (isDone && ![_field[@"kind"] isEqual:@"textarea"]) renderer_edit(_renderer, RENDERER_ACTION, 0, 0, "");
 }
 
 static const char *keyOfHeading(UIFocusHeading heading, uint32_t *code) {

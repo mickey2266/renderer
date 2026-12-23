@@ -109,6 +109,8 @@ void renderer_wheel(const Renderer *, float x, float y, float dx, float dy);
 void renderer_key(const Renderer *, const char *name, uint32_t code, bool is_down, uint32_t repeats, uint32_t modifiers);
 void renderer_post(const Renderer *, const char *message);
 void renderer_edit(const Renderer *, int kind, uint32_t a, uint32_t b, const char *text);
+// The system put its keyboard away, so OK opens it again.
+void renderer_keyboard_closed(const Renderer *);
 // Null when the clipboard has no text.
 void renderer_pasted(const Renderer *, const char *text);
 // Side by side, each file's name, type and bytes; none when none were picked.
