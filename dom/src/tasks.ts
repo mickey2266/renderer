@@ -21,6 +21,8 @@ let lastId = 0;
 let frameTime = 0;
 
 let areFramesHeld = false;
+/** The last thing run was a task: a timer that is due goes next. */
+let wasTask = false;
 
 export function wake(): void {
   host.numbers[WANTS_FRAME] = areFramesHeld ? 0 : 1;
@@ -53,18 +55,26 @@ function nextTimer(): Timer | undefined {
 expose({
   hostWake: wake,
 
-  /** Runs one thing that is due, and says how long until the next: 0 for at once, less for never. */
+  /**
+   * Runs one thing that is due, or says how long until the next: 0 for at once, less for never. After running
+   * something it is always asked again, as the promises it settled run only once this has returned, and a timer they
+   * set would be slept through.
+   */
   hostTask(): number {
-    const task = tasks.shift();
-    const timer = task ? undefined : nextTimer();
     const now = host.now();
+    const timer = tasks.length && !wasTask ? undefined : nextTimer();
+    // In turns, as in a browser: a page that posts itself its next piece of work, as React does, always has a task
+    // waiting, and its timers never ran until all of it was done.
+    const isDue = !!timer && timer.due <= now;
+    const task = isDue ? undefined : tasks.shift();
+    wasTask = !!task;
     if (task) run(task, [], 'in a task');
-    else if (timer && timer.due <= now) {
+    else if (isDue) {
       if (timer.every === null) timers.delete(timer.id);
       else timer.due = now + Math.max(4, timer.every);
       run(timer.callback, timer.args, 'in a timer');
     }
-    if (tasks.length) return 0;
+    if (task || isDue) return 0;
     const next = nextTimer();
     return next ? Math.max(0, next.due - host.now()) : -1;
   },
