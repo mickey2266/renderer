@@ -584,7 +584,7 @@ index d5cb851..8772d34 100644
                  name: local_name,
                  lower_name: local_name,
 diff --git a/style/servo/animation.rs b/style/servo/animation.rs
-index 75d3742..c0eeb91 100644
+index 75d3742..6379ec0 100644
 --- a/style/servo/animation.rs
 +++ b/style/servo/animation.rs
 @@ -29,7 +29,7 @@ use crate::style_resolver::StyleResolverForElement;
@@ -617,7 +617,28 @@ index 75d3742..c0eeb91 100644
              }
          }
  
-@@ -1823,7 +1828,18 @@ pub fn maybe_start_animations<E>(
+@@ -1421,7 +1426,20 @@ impl ElementAnimationSet {
+                 transition.state != AnimationState::Finished
+                     || transition.property_animation.to != to
+             });
++        // The before-change style has animations as they are now, so what one that has ended since
++        // set no longer counts. The old style still has it, as of whenever that was last resolved.
++        let is_from_ended_animation = self.animations.iter().any(|animation| {
++            animation.has_ended(now)
++                && !matches!(
++                    animation.fill_mode,
++                    AnimationFillMode::Forwards | AnimationFillMode::Both
++                )
++                && animation.properties_changed.iter().any(|property| {
++                    property.to_physical(new_style.writing_mode) == *property_declaration_id
++                })
++        });
+         if !has_running_transition
++            && !is_from_ended_animation
+             && from != to
+             && transitionable
+             && no_completed_transition_or_end_values_differ
+@@ -1823,7 +1841,18 @@ pub fn maybe_start_animations<E>(
          };
  
          debug!("maybe_start_animations: name={}", name);
@@ -637,7 +658,7 @@ index 75d3742..c0eeb91 100644
          if duration == 0. {
              continue;
          }
-@@ -1837,7 +1853,11 @@ pub fn maybe_start_animations<E>(
+@@ -1837,7 +1866,11 @@ pub fn maybe_start_animations<E>(
          // NB: This delay may be negative, meaning that the animation may be created
          // in a state where we have advanced one or more iterations or even that the
          // animation begins in a finished state.
@@ -650,7 +671,7 @@ index 75d3742..c0eeb91 100644
  
          let iteration_count = style.animation_iteration_count_mod(i);
          let iteration_state = if iteration_count.0.is_infinite() {
-@@ -1861,8 +1881,8 @@ pub fn maybe_start_animations<E>(
+@@ -1861,8 +1894,8 @@ pub fn maybe_start_animations<E>(
          let started_at = now + delay;
          let starting_progress = (now - started_at) / duration;
          let state = match style.animation_play_state_mod(i) {
