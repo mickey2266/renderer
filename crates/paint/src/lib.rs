@@ -27,6 +27,7 @@ mod stand_ins;
 mod subtitles;
 mod tint;
 
+pub use drawing::{Scroll, Scrolls};
 pub use painter::{Fetched, FrameStats, Hole, Painter};
 pub use pictures::{Blur, Pictures, Pixels};
 pub use recorder::{Recorder, Recording};

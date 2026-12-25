@@ -85,6 +85,7 @@ export function scrollTo(element: Element, x?: number, y?: number): void {
   host.scrollTo(node, x ?? left, y ?? top);
   host.metrics(node);
   if (host.numbers[0] === left && host.numbers[1] === top) return;
+  host.placeScroll(node);
   noteScrolled(element);
 }
 

@@ -4,8 +4,9 @@ use crate::pictures::Blur;
 use crate::ramps::WIDTH;
 use crate::shapes::Rounded;
 use crate::tint::Tint;
-use anyrender::Motion;
-use kurbo::{Rect, Vec2};
+use anyrender::{Along, Motion, Scrolled};
+use kurbo::{Point, Rect, Vec2};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 // Matched by shaders/quad.frag.
@@ -157,6 +158,8 @@ pub struct PictureUse {
     /// The whole picture's size on screen where it is drawn largest.
     pub drawn: (u32, u32),
     pub blur: Blur,
+    /// Whether it is in view as it is painted, and not just painted ahead for when that has scrolled on.
+    pub is_in_view: bool,
 }
 
 pub type Rounds = [Option<Rounded>; 2];
@@ -189,6 +192,12 @@ pub struct Cut {
     pub vertices: Vec<Vertex>,
 }
 
+pub fn bounds(corners: &[Vertex]) -> Rect {
+    let at = |v: &Vertex| Point::new(v.pos[0] as f64, v.pos[1] as f64);
+    let across = Rect::from_points(at(&corners[0]), at(&corners[3]));
+    across.union_pt(at(&corners[1])).union_pt(at(&corners[2]))
+}
+
 #[derive(Default)]
 pub struct Drawing {
     pub quads: Vec<Quad>,
@@ -198,6 +207,8 @@ pub struct Drawing {
     pub glasses: Vec<Glass>,
     pub cuts: Vec<Cut>,
     pub pictures: Vec<(u64, PictureUse)>,
+    /// What it covers, or nothing where that depends on what moves in it.
+    pub bounds: Option<Rect>,
 }
 
 /// A drawing in another, which cuts and masks it where it is shown.
@@ -217,6 +228,50 @@ pub enum Place {
     /// How far from where it was drawn, in whole pixels so that its text stays as sharp.
     Moved(Vec2),
     Moving(Motion),
+    /// Along with a scroller, by its id.
+    Scrolled(u64, Scrolled),
+}
+
+/// Where the scrollers of a recording are, by their ids.
+pub type Scrolls = HashMap<u64, Scroll>;
+
+/// In pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Scroll {
+    /// Where it was as the recording was painted.
+    pub painted: Vec2,
+    /// Whole pixels from there.
+    pub shown: Vec2,
+}
+
+fn along(at: Vec2, is_down: bool) -> f64 {
+    if is_down { at.y } else { at.x }
+}
+
+/// How far what goes along with a scroller is from where it was painted.
+pub fn moved_by(scrolls: &Scrolls, scroller: u64, how: &Scrolled) -> Vec2 {
+    let Some(scroll) = scrolls.get(&scroller) else {
+        return Vec2::ZERO;
+    };
+    let on = scroll.shown - scroll.painted;
+    match how {
+        Scrolled::With => -on,
+        Scrolled::Against => on,
+        Scrolled::Stuck { is_down, sides } => {
+            let by = sides.shift(along(on, *is_down)) - sides.shift(0.0);
+            if *is_down {
+                Vec2::new(0.0, by)
+            } else {
+                Vec2::new(by, 0.0)
+            }
+        }
+    }
+}
+
+/// Where the scroller is that stands for a motion's time.
+pub fn place_of(scrolls: &Scrolls, along_: &Along) -> Option<f64> {
+    let scroll = scrolls.get(&along_.scroller)?;
+    Some(along(scroll.shown, along_.is_down))
 }
 
 impl Drawing {
@@ -241,5 +296,50 @@ impl Drawing {
         for inner in &self.inner {
             inner.drawing.each_picture(f);
         }
+    }
+
+    /// Gives `f` the pictures that show in `view` as it is painted, and those that may once something has moved.
+    pub fn each_in_view(&self, view: Rect, f: &mut impl FnMut(u64)) {
+        let own = self.quads.iter().zip(self.vertices.as_chunks::<4>().0);
+        let cuts = self.cuts.iter();
+        let cuts = cuts.flat_map(|cut| cut.quads.iter().zip(cut.vertices.as_chunks::<4>().0));
+        for (quad, corners) in own.chain(cuts) {
+            if let Some(id) = quad.picture
+                && !bounds(corners).intersect(view).is_zero_area()
+            {
+                f(id);
+            }
+        }
+        for inner in &self.inner {
+            match inner.place {
+                Place::Moved(by) => {
+                    let view = view.intersect(inner.clip.rect) - by;
+                    inner.drawing.each_in_view(view, f);
+                }
+                Place::Scrolled(..) => {
+                    let view = view.intersect(inner.clip.rect);
+                    inner.drawing.each_in_view(view, f);
+                }
+                Place::Moving(_) => inner.drawing.each_picture(&mut |id, _| f(id)),
+            }
+        }
+    }
+
+    /// Notes what it covers, once it is painted.
+    pub fn measure(&mut self) {
+        let own = self
+            .vertices
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|q| Some(bounds(q)));
+        let inner = self.inner.iter().map(|inner| match inner.place {
+            Place::Moved(by) => inner
+                .drawing
+                .bounds
+                .map(|b| (b + by).intersect(inner.clip.rect)),
+            _ => None,
+        });
+        self.bounds = own.chain(inner).reduce(|a, b| Some(a?.union(b?))).flatten();
     }
 }

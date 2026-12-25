@@ -4,7 +4,7 @@ use crate::painted::PaintedPaths;
 use crate::painter::Hole;
 use crate::ramps::{Ramps, Row};
 use crate::scene::Scene;
-use kurbo::{Affine, Vec2};
+use kurbo::{Affine, Rect, Vec2};
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -179,6 +179,12 @@ impl Recorder {
             let known = pictures.entry(id).or_insert_with(|| picture.clone());
             known.drawn.0 = known.drawn.0.max(picture.drawn.0);
             known.drawn.1 = known.drawn.1.max(picture.drawn.1);
+        });
+        let window = Rect::new(0.0, 0.0, size.0 as f64, size.1 as f64);
+        drawing.each_in_view(window, &mut |id| {
+            if let Some(picture) = pictures.get_mut(&id) {
+                picture.is_in_view = true;
+            }
         });
         Recording {
             drawing,

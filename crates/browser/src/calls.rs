@@ -71,6 +71,27 @@ pub const ALL: &[(&str, Handler)] = &[
     ("scrollTo", |p, c| {
         p.document.scroll_to(c.node(0), c.number(1), c.number(2))
     }),
+    ("grabScroll", |p, c| {
+        let scrolls = &p.handle.scrolls;
+        let [touch, scroller] = [c.number(0) as u32, c.node(1)];
+        for place in p.document.scroll_places(vec![scroller]) {
+            if place.number == scroller {
+                let from = [c.number(4), c.number(5)];
+                scrolls.grab(touch, place, [c.flag(2), c.flag(3)], from);
+            }
+        }
+    }),
+    ("releaseScroll", |p, c| {
+        p.handle.scrolls.let_go(c.number(0) as u32)
+    }),
+    ("forgetTouch", |p, c| {
+        p.handle.scrolls.forget(c.number(0) as u32)
+    }),
+    ("hasStoppedFling", |p, c| {
+        c.give_bool(p.handle.scrolls.has_stopped_fling(c.number(0) as u32))
+    }),
+    ("placeScroll", |p, c| p.handle.scrolls.place(c.node(0))),
+    ("stopFling", |p, _| p.handle.scrolls.stop()),
     ("computedStyle", |p, c| {
         c.give_text(&p.document.computed_style(c.node(0), c.text(1)))
     }),

@@ -98,6 +98,8 @@ One thread runs the page. It takes messages, runs due tasks for a few millisecon
 
 Another thread draws the last recording, and draws it again for every refresh of the screen while something in it moves. Where elements go, how they turn and how they fade, by style sheets or `element.animate`, is worked out ahead and recorded with them, so a page that is busy doesn't hold them up. Whatever else is animated, such as a colour, has the page make every frame.
 
+That thread scrolls too, where a finger does it. The app's touches go right to it, and it moves what they scroll and flings it on, at every refresh, however busy the page is. The page says what a finger scrolls once it has moved far enough, and then catches up at each frame it makes, with a `scroll` event. For there to be something to show, it paints more of what scrolls than is in view, further ahead the faster that goes. What stays in the window, sticks or goes along with a `scroll()` timeline is recorded as such, so it does so between the page's frames as well. A page that is busy for longer than that lasts leaves the rest clear until it has painted more. Without a touch screen, as on TVs, nothing is painted ahead.
+
 The page's tree is kept twice. `dom/` has the nodes scripts see, and each node in the document has a copy, by number, that Blitz lays out. Changes go straight to the copy. Reading a size brings the layout up to date and answers through a shared array of numbers, as making an object for each answer would cost more than the answer.
 
 Pictures never enter JavaScript. The page has their names and sizes, and one is decoded when it is first drawn, at the size it is drawn at.

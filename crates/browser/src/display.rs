@@ -1,6 +1,7 @@
 //! Shows what the page records, on a thread of its own, so that what moves by itself goes on while the
 //! page is busy.
 use crate::pictures::Pictures;
+use crate::scrolls::{Painted, Scrolls};
 #[cfg(feature = "libass")]
 use crate::subtitles::Layers;
 use crate::threads::{DISPLAY, set_priority};
@@ -21,8 +22,9 @@ enum Order {
     Attach(Window, Sender<Result<(), String>>),
     /// Answered once the window is no longer drawn on.
     Detach(Sender<()>),
-    /// With when the clock of its motions began.
-    Show(Box<Recording>, Instant),
+    Show(Box<Shot>),
+    /// A finger may have scrolled something.
+    Scrolled,
     SeeThrough(bool),
     RefreshRate(f32),
     Trim,
@@ -31,6 +33,15 @@ enum Order {
     Wake,
     #[cfg(feature = "inspect")]
     Capture(Sender<Option<Captured>>),
+}
+
+pub struct Shot {
+    pub recording: Recording,
+    /// When the clock of its motions began.
+    pub began: Instant,
+    /// Where it has what scrolls, and how many pixels a CSS pixel is there.
+    pub painted: Vec<Painted>,
+    pub scale: f32,
 }
 
 #[cfg(feature = "inspect")]
@@ -64,6 +75,9 @@ impl Display {
     ) -> Self {
         let (to, from) = channel();
         let stats: Arc<Mutex<FrameStats>> = Default::default();
+        let scrolls = page.scrolls.clone();
+        let wake = to.clone();
+        scrolls.on_move(move || drop(wake.send(Order::Scrolled)));
         let shown = Shown {
             screen,
             painter: None,
@@ -82,6 +96,7 @@ impl Display {
             now: None,
             began: Instant::now(),
             page,
+            scrolls,
             stats: stats.clone(),
             #[cfg(feature = "inspect")]
             capture: None,
@@ -120,8 +135,8 @@ impl Display {
 
     /// The page is sent `Message::Shown` once this is on its way to the screen, before which it may not
     /// give another.
-    pub fn show(&self, recording: Recording, began: Instant) {
-        self.order(Order::Show(Box::new(recording), began));
+    pub fn show(&self, shot: Shot) {
+        self.order(Order::Show(Box::new(shot)));
     }
 
     pub fn see_through(&self, is_see_through: bool) {
@@ -175,6 +190,7 @@ struct Shown {
     now: Option<f64>,
     began: Instant,
     page: Handle,
+    scrolls: Scrolls,
     stats: Arc<Mutex<FrameStats>>,
     #[cfg(feature = "inspect")]
     capture: Option<Sender<Option<Captured>>>,
@@ -191,7 +207,13 @@ impl Shown {
                 section(c"idle", || from.recv_timeout(rest))
             };
             match order {
-                Ok(order) => self.take(order),
+                // All there are, as each frame waits for the screen and what it lacks would show one later.
+                Ok(order) => {
+                    self.take(order);
+                    while let Ok(order) = from.try_recv() {
+                        self.take(order);
+                    }
+                }
                 Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {}
             }
@@ -235,7 +257,15 @@ impl Shown {
                 self.screen.detach();
                 let _ = done.send(());
             }
-            Order::Show(recording, began) => {
+            Order::Scrolled => self.is_due |= self.scrolls.is_due(),
+            Order::Show(shot) => {
+                let Shot {
+                    recording,
+                    began,
+                    painted,
+                    scale,
+                } = *shot;
+                self.scrolls.show(painted, scale);
                 // Another page's clock starts over.
                 if began != self.began {
                     (self.began, self.pace.last) = (began, 0.0);
@@ -244,7 +274,7 @@ impl Shown {
                     let now = step(&mut self.pace, began, recording.time());
                     self.is_due = true;
                     self.now = Some(now);
-                    painter.take(*recording, now);
+                    painter.take(recording, now);
                     self.page.tell(Message::Shown(self.pace));
                 }
             }
@@ -309,8 +339,9 @@ impl Shown {
         }
         let now = self.now.take();
         let now = now.unwrap_or_else(|| step(&mut self.pace, self.began, 0.0));
-        if let Some(stats) = section(c"draw", || painter.draw(now)) {
-            (self.is_due, self.is_moving) = (false, stats.is_moving);
+        let (scrolls, is_flinging) = self.scrolls.frame(now, self.began, &self.page);
+        if let Some(stats) = section(c"draw", || painter.draw(now, &scrolls)) {
+            (self.is_due, self.is_moving) = (false, stats.is_moving || is_flinging);
             #[cfg(feature = "inspect")]
             if crate::trace::recording::is_on() {
                 crate::trace::recording::count(

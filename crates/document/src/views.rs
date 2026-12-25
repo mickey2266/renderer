@@ -1,6 +1,6 @@
 //! View transitions: elements as they were on the screen, and as they are, in boxes of an overlay.
 use crate::{Document, motion};
-use blitz_dom::{View, ViewTransition};
+use blitz_dom::{ScrollLayers, View, ViewTransition};
 use blitz_traits::node_id::NodeId;
 use kurbo::Point;
 use std::collections::{HashMap, HashSet};
@@ -31,8 +31,12 @@ impl Document {
         self.settle();
         let Some(id) = self.id(part) else { return };
         let (width, height) = self.shape.size;
+        // It stays as it is now, wherever the page scrolls to.
+        let layers = self.doc.scroll_layers();
+        self.doc.set_scroll_layers(ScrollLayers::default());
         let places = &mut self.parts.places;
         let corner = blitz_paint::paint_part(scene, &self.doc, id, places, width, height);
+        self.doc.set_scroll_layers(layers);
         self.parts
             .corners
             .extend(corner.map(|corner| (part, corner)));

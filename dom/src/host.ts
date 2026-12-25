@@ -27,6 +27,17 @@ interface Host {
   /** Pairs: scroll position, scroll size, client size, offset and offset size. */
   metrics(node: number): void;
   scrollTo(node: number, x: number, y: number): void;
+  /** Has a finger scroll a node, along the axes given, from when it was at `x` and `y`. Then the page follows. */
+  grabScroll(touch: number, node: number, across: boolean, down: boolean, x: number, y: number): void;
+  /** Keeps a finger from scrolling. */
+  releaseScroll(touch: number): void;
+  /** Whether a finger stopped something that was flung. */
+  hasStoppedFling(touch: number): boolean;
+  /** Says that a script has scrolled a node, which stops a fling of it. */
+  placeScroll(node: number): void;
+  stopFling(): void;
+  /** The finger has left, and nothing more is asked of it. */
+  forgetTouch(touch: number): void;
   computedStyle(node: number, property: string): string;
   /**
    * Plays values, one to a line, at even steps from `start` to `end` without the page. False for properties or
@@ -157,6 +168,4 @@ export function setShape(width: number, height: number, ratio: number): void {
 }
 /** 0 for no pointer, 1 for a finger, 2 for a mouse. */
 export const POINTER = host.numbers[3];
-/** 0 for Chromium's flings, 1 for UIKit's. */
-export const FLING = host.numbers[4];
-export const LONG_PRESS_MS = host.numbers[5];
+export const LONG_PRESS_MS = host.numbers[4];

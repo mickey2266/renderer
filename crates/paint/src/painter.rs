@@ -1,5 +1,5 @@
-use crate::drawing::{PictureUse, Vertex};
-use crate::frame::{Batch, Clock, Frame, Pane, bounds};
+use crate::drawing::{PictureUse, Scrolls, Vertex, bounds};
+use crate::frame::{Batch, Clock, Frame, Pane};
 use crate::gl::{Texels, bytes_of, fill, is_es2, texture};
 use crate::offscreen::{Blurring, Offscreen, Part, View};
 #[cfg(feature = "subtitles")]
@@ -239,8 +239,9 @@ impl Painter {
         unsafe { self.programs.make_wanted(&self.gl) }
     }
 
-    /// Draws the recording as it looks at `now`, on the clock of its motions. Nothing without one.
-    pub fn draw(&mut self, now: f64) -> Option<FrameStats> {
+    /// Draws the recording as it looks at `now`, on the clock of its motions, with what scrolls where `scrolls`
+    /// has it. Nothing without one.
+    pub fn draw(&mut self, now: f64, scrolls: &Scrolls) -> Option<FrameStats> {
         let recording = self.recording.take()?;
         let (width, height) = recording.size;
         let mut frame = std::mem::take(&mut self.frame);
@@ -256,6 +257,7 @@ impl Painter {
             now,
             painted: recording.time,
             late: self.late,
+            scrolls,
         };
         let (pictures, programs) = (&self.pictures, &mut self.programs);
         let is_opaque = |id| pictures.get(&id).is_some_and(|p| p.is_opaque);
@@ -361,8 +363,13 @@ impl Painter {
     ) -> Fetched {
         let mut uploaded = 0;
         let mut is_waiting = false;
-        for (&id, picture) in wanted {
+        let (shown, ahead): (Vec<_>, Vec<_>) = wanted.iter().partition(|(_, p)| p.is_in_view);
+        for (&id, picture) in shown.into_iter().chain(ahead) {
             if self.is_ready(id, picture) {
+                continue;
+            }
+            // What was asked for last is decoded first, so those painted ahead wait to ask.
+            if is_waiting && !picture.is_in_view {
                 continue;
             }
             if picture.blur.is_blurred()

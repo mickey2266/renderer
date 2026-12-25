@@ -9,6 +9,7 @@ mod motion;
 mod pace;
 mod pointer;
 mod resources;
+mod scrolling;
 mod select;
 mod sheet;
 mod views;
@@ -22,9 +23,12 @@ pub use motion::Span;
 pub use pace::Pace;
 pub use pointer::Phase;
 pub use resources::{Picture, Resources};
+pub use scrolling::ScrollPlace;
 pub use views::Shown;
 
-use blitz_dom::{DocumentConfig, LocalName, QualName, UserAgentStylesheet, local_name, ns};
+use blitz_dom::{
+    DocumentConfig, LocalName, QualName, ScrollLayers, UserAgentStylesheet, local_name, ns,
+};
 use blitz_html::HtmlDocument;
 use blitz_traits::events::DomEventData;
 use blitz_traits::node_id::NodeId;
@@ -191,8 +195,13 @@ impl Document {
             font_ctx: Some(fonts::system()),
             ..Default::default()
         };
+        let is_touched = matches!(pointer, Pointer::Coarse);
         let empty = "<!doctype html><html><head></head><body></body></html>";
-        let doc = HtmlDocument::from_html(empty, config);
+        let mut doc = HtmlDocument::from_html(empty, config);
+        doc.set_scroll_layers(ScrollLayers {
+            is_on: is_touched,
+            scrolling: None,
+        });
         let own = [
             (ROOT, doc.root_element().id),
             (HEAD, doc.find_head_node().unwrap().id),
@@ -447,7 +456,7 @@ impl Document {
     /// is called again. A clock left standing over a frame catches up too, or a transition that a change
     /// starts would begin in the past and be over by its first frame.
     pub fn let_time_pass(&mut self) {
-        self.is_late = !self.doc.motions().is_empty() || self.elapsed() - self.now > FRAME;
+        self.is_late = self.is_moving() || self.elapsed() - self.now > FRAME;
     }
 
     fn elapsed(&self) -> f64 {
@@ -464,8 +473,12 @@ impl Document {
 
     /// The time by now, which is the screen's while something moves on it.
     pub fn clock(&self) -> f64 {
-        let is_moving = !self.doc.motions().is_empty();
-        self.elapsed() + if is_moving { self.ahead } else { 0.0 }
+        self.elapsed() + if self.is_moving() { self.ahead } else { 0.0 }
+    }
+
+    /// Whether anything moves by itself, and not as it is scrolled.
+    fn is_moving(&self) -> bool {
+        self.doc.motions().values().any(|m| m.along.is_none())
     }
 
     fn move_on(&mut self, now: f64) {

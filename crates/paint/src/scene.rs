@@ -13,7 +13,8 @@ use crate::tint::Tint;
 use anyrender::filters::FilterEffect;
 use anyrender::{
     AntiAliasing, BoxShadowKind, CURRENT_COLOR, Filter, Glyph, GlyphPixelSnap, MaskMode, Motion,
-    NonUniformRoundedRect, NormalizedCoord, Paint, PaintRef, PaintScene, RenderContext, Still,
+    NonUniformRoundedRect, NormalizedCoord, Paint, PaintRef, PaintScene, RenderContext, Scrolled,
+    Still,
 };
 use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape, Stroke, Vec2};
 use peniko::color::Srgb;
@@ -74,6 +75,7 @@ enum Begun {
         transform: Affine,
     },
     Moving(Motion),
+    Scrolled(u64, Scrolled),
     Flat,
 }
 
@@ -256,7 +258,8 @@ impl<'a> Scene<'a> {
     }
 
     /// The drawing, and how many layers had filters or blending that were left out.
-    pub(crate) fn finish(self) -> (Drawing, u32) {
+    pub(crate) fn finish(mut self) -> (Drawing, u32) {
+        self.drawing.measure();
         (self.drawing, self.skipped_layers)
     }
 
@@ -266,6 +269,11 @@ impl<'a> Scene<'a> {
 
     fn clip(&self) -> Clip {
         self.layer().clip
+    }
+
+    fn is_filtered(&self) -> bool {
+        let mut layers = self.layers.iter();
+        layers.any(|l| l.blur > 0.0 || l.shade.is_some())
     }
 
     fn begin(&mut self, begun: Begun, layer: Layer) {
@@ -283,11 +291,13 @@ impl<'a> Scene<'a> {
         };
         self.layers = outer.layers;
         self.is_turning = outer.is_turning;
+        self.drawing.measure();
         let drawing = Arc::new(std::mem::replace(&mut self.drawing, outer.drawing));
         let is_flat = matches!(outer.begun, Begun::Flat);
         let place = match outer.begun {
             Begun::Flat => Place::Moved(Vec2::ZERO),
             Begun::Moving(motion) => Place::Moving(motion),
+            Begun::Scrolled(scroller, how) => Place::Scrolled(scroller, how),
             Begun::Kept {
                 id,
                 version,
@@ -437,6 +447,7 @@ impl<'a> Scene<'a> {
                 height: map.height,
                 drawn: (map.width, map.height),
                 blur: Blur::NONE,
+                is_in_view: false,
             });
             let grown = |at: f64, edge: f64, by: f64| {
                 if (at - edge).abs() < 0.01 {
@@ -576,6 +587,7 @@ impl<'a> Scene<'a> {
                     height,
                     drawn: (0, 0),
                     blur,
+                    is_in_view: false,
                 });
                 used.drawn.0 = used.drawn.0.max(whole.width().round() as u32);
                 used.drawn.1 = used.drawn.1.max(whole.height().round() as u32);
@@ -674,6 +686,7 @@ impl<'a> Scene<'a> {
             height: painted.height,
             drawn: (painted.width, painted.height),
             blur: Blur::NONE,
+            is_in_view: false,
         });
         let look = Look {
             uv: Rect::new(0.0, 0.0, 1.0, 1.0),
@@ -874,11 +887,7 @@ impl PaintScene for Scene<'_> {
     fn reset(&mut self) {}
 
     fn begin_group(&mut self, id: u64, version: u64, transform: Affine) -> bool {
-        let is_filtered = self
-            .layers
-            .iter()
-            .any(|l| l.blur > 0.0 || l.shade.is_some());
-        if self.layer().kind == LayerKind::Mask || is_filtered {
+        if self.layer().kind == LayerKind::Mask || self.is_filtered() {
             self.outer.push(None);
             return true;
         }
@@ -918,6 +927,18 @@ impl PaintScene for Scene<'_> {
         self.end();
     }
 
+    fn begin_scrolled(&mut self, scroller: u64, how: Scrolled) -> bool {
+        if self.layer().kind == LayerKind::Mask || self.is_filtered() {
+            return false;
+        }
+        self.begin(Begun::Scrolled(scroller, how), Layer::open(EVERYWHERE));
+        true
+    }
+
+    fn end_scrolled(&mut self) {
+        self.end();
+    }
+
     fn draw_view(&mut self, view: u64, transform: Affine) {
         let Some(drawing) = self.memory.views.get(&view).cloned() else {
             return;
@@ -927,6 +948,7 @@ impl PaintScene for Scene<'_> {
             alpha: 1.0,
         };
         let motion = Motion {
+            along: None,
             start: 0.0,
             step: 1.0,
             stills: vec![still],
@@ -1157,6 +1179,7 @@ impl PaintScene for Scene<'_> {
                         height: glyph.height,
                         drawn: (glyph.width, glyph.height),
                         blur: Blur::NONE,
+                        is_in_view: false,
                     });
                     let look = Look {
                         uv: Rect::new(0.0, 0.0, 1.0, 1.0),

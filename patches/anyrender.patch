@@ -1,5 +1,5 @@
 diff --git a/crates/anyrender/src/lib.rs b/crates/anyrender/src/lib.rs
-index 0f2b5c5..460cdd5 100644
+index 0f2b5c5..ea54f69 100644
 --- a/crates/anyrender/src/lib.rs
 +++ b/crates/anyrender/src/lib.rs
 @@ -55,6 +55,8 @@ mod shapes;
@@ -7,7 +7,7 @@ index 0f2b5c5..460cdd5 100644
  mod box_shadow;
  pub use box_shadow::*;
 +mod motion;
-+pub use motion::{Motion, Still};
++pub use motion::{Along, Motion, Scrolled, Sides, Still};
  mod null_backend;
  pub use null_backend::*;
  pub mod recording;
@@ -21,7 +21,7 @@ index 0f2b5c5..460cdd5 100644
  /// Abstraction for drawing a 2D scene
  pub trait PaintScene: RenderContext {
      /// Removes all content from the scene
-@@ -302,6 +307,41 @@ pub trait PaintScene: RenderContext {
+@@ -302,6 +307,51 @@ pub trait PaintScene: RenderContext {
  
      // --- Provided methods
  
@@ -44,6 +44,16 @@ index 0f2b5c5..460cdd5 100644
 +
 +    fn end_moving(&mut self) {}
 +
++    /// Starts what goes along with a scroller in one way, closed with [`end_scrolled`](Self::end_scrolled). It is
++    /// drawn where the scroller is now, for the scene to show elsewhere as it scrolls on. Returns false if it
++    /// has to be drawn again for that.
++    fn begin_scrolled(&mut self, scroller: u64, how: Scrolled) -> bool {
++        let _ = (scroller, how);
++        false
++    }
++
++    fn end_scrolled(&mut self) {}
++
 +    /// Starts content that fades as one picture, closed with [`end_flat`](Self::end_flat).
 +    fn begin_flat(&mut self) {}
 +
@@ -65,10 +75,10 @@ index 0f2b5c5..460cdd5 100644
          scene.replay(self, scene_transform);
 diff --git a/crates/anyrender/src/motion.rs b/crates/anyrender/src/motion.rs
 new file mode 100644
-index 0000000..d57f145
+index 0000000..0d45872
 --- /dev/null
 +++ b/crates/anyrender/src/motion.rs
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,99 @@
 +//! Content that a scene moves and fades without being drawn again.
 +
 +use kurbo::Affine;
@@ -95,9 +105,50 @@ index 0000000..d57f145
 +    }
 +}
 +
++/// An axis of something that scrolls, by the id it has where [`PaintScene`](crate::PaintScene) is told of it.
++#[derive(Clone, Copy, PartialEq, Debug)]
++pub struct Along {
++    pub scroller: u64,
++    pub is_down: bool,
++}
++
++/// How content goes along with a scroller it is in.
++#[derive(Clone, Copy, PartialEq, Debug)]
++pub enum Scrolled {
++    /// As far as it scrolls.
++    With,
++    /// Not at all, though what is around it does.
++    Against,
++    /// With it but for how far it sticks to the scroller's sides.
++    Stuck { is_down: bool, sides: Sides },
++}
++
++/// What a sticky box is held by along one axis, as it is painted: for each side, how far past it the box is,
++/// and the most it may be moved for it, both in pixels.
++#[derive(Clone, Copy, Default, PartialEq, Debug)]
++pub struct Sides {
++    pub near: Option<[f64; 2]>,
++    pub far: Option<[f64; 2]>,
++}
++
++impl Sides {
++    /// How far the box is moved to stay in view, once it has scrolled on by `on`.
++    pub fn shift(&self, on: f64) -> f64 {
++        let far = self
++            .far
++            .map_or(0.0, |[over, most]| -(over - on).min(most).max(0.0));
++        let near = self.near.map_or(0.0, |[over, most]| {
++            (over + on - far).min(most - far).max(0.0)
++        });
++        far + near
++    }
++}
++
 +/// Stills at even steps of time, the last of which stays unless it `repeats`.
 +#[derive(Clone, PartialEq, Debug)]
 +pub struct Motion {
++    /// What scrolls it, whose position in pixels is then what stands for the time.
++    pub along: Option<Along>,
 +    /// Both in milliseconds, on a clock that the scene is told of.
 +    pub start: f64,
 +    pub step: f64,

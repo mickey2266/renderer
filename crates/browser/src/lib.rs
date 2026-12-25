@@ -5,6 +5,7 @@ mod calls;
 mod crashes;
 mod display;
 mod fields;
+mod fling;
 mod folder;
 #[cfg(feature = "inspect")]
 mod inspect;
@@ -14,6 +15,7 @@ mod page;
 mod pictures;
 mod repeats;
 mod saved;
+mod scrolls;
 mod sockets;
 #[cfg(feature = "libass")]
 mod subtitles;
@@ -26,6 +28,7 @@ pub use fields::{Area, Edit, Field, Other};
 pub use folder::Folder;
 pub use paint::Hole;
 use script::Script;
+use scrolls::Scrolls;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -105,7 +108,7 @@ pub struct Picked {
     pub bytes: Vec<u8>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Fling {
     Chromium,
     UIKit,
@@ -197,6 +200,8 @@ enum Message {
     Detach(Sender<()>),
     /// The display is ready for another recording, with when it first showed the last.
     Shown(Pace),
+    /// Something is scrolled further than the page has it.
+    Scrolled,
     Resize(Shape),
     KeyboardClosed,
     Key(Key),
@@ -225,6 +230,7 @@ pub struct Handle {
     to: Sender<Message>,
     /// The page's number, as one that was loaded before may still be sent answers.
     page: u32,
+    scrolls: Scrolls,
     ended: Arc<Mutex<Receiver<()>>>,
 }
 
@@ -262,6 +268,7 @@ impl Handle {
     }
 
     pub fn pointer(&self, input: PointerInput) {
+        self.scrolls.pointer(&input);
         self.tell(Message::Pointer(input));
     }
 
@@ -350,6 +357,7 @@ pub fn start(setup: Setup) -> Handle {
     let handle = Handle {
         to,
         page: 0,
+        scrolls: Scrolls::new(setup.fling, setup.shape.scale),
         ended: Arc::new(Mutex::new(ended)),
     };
     let own = handle.clone();

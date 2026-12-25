@@ -1,4 +1,4 @@
-use crate::display::Display;
+use crate::display::{Display, Shot};
 use crate::fields::{self, Fields};
 use crate::net::{Client, Order, Pool};
 use crate::pictures::Pictures;
@@ -7,7 +7,7 @@ use crate::sockets::{News, Sockets};
 use crate::threads::NORMAL;
 use crate::trace::section;
 use crate::{
-    App, Files, Fling, Handle, Key, Message, PointerInput, PointerKind, Setup, Wheel, Window, calls,
+    App, Files, Handle, Key, Message, PointerInput, PointerKind, Setup, Wheel, Window, calls,
 };
 use document::{Document, Next, Phase, Picture, Pointer, Preferences, Resources, Shape};
 use image::RgbaImage;
@@ -143,7 +143,7 @@ impl View {
     }
 
     fn draw(&mut self, now: f64) -> Next {
-        let (next, recording, began) = with(|page| {
+        let (next, shot) = with(|page| {
             let next = section(c"layout", || page.document.prepare());
             let recording = section(c"record", || {
                 let hole = self.hole.clone();
@@ -152,10 +152,17 @@ impl View {
                     .record(self.shape.size, now, hole, |scene| document.paint(scene))
             });
             page.stats = self.display.stats();
-            (next, recording, page.began)
+            let scrolls = &page.handle.scrolls;
+            let shot = Shot {
+                recording,
+                began: page.began,
+                painted: scrolls.painted(page.document.scroll_places(scrolls.numbers())),
+                scale: self.shape.scale,
+            };
+            (next, shot)
         });
         self.is_free = false;
-        self.display.show(recording, began);
+        self.display.show(shot);
         next
     }
 }
@@ -202,6 +209,7 @@ pub fn run(setup: Setup, from: Receiver<Message>, handle: Handle) {
             ..handle.clone()
         };
         let news = handle.clone();
+        handle.scrolls.start_over();
         let began = Instant::now();
         let resources = Arc::new(PageResources {
             files: setup.files.clone(),
@@ -256,12 +264,8 @@ pub fn run(setup: Setup, from: Receiver<Message>, handle: Handle) {
             Pointer::Coarse => 1.0,
             Pointer::Fine => 2.0,
         };
-        let fling = match setup.fling {
-            Fling::Chromium => 0.0,
-            Fling::UIKit => 1.0,
-        };
         let long_press = setup.long_press_ms as f64;
-        script.set_numbers(&[width, height, scale, pointer, fling, long_press]);
+        script.set_numbers(&[width, height, scale, pointer, long_press]);
         log::info!(
             "loading page {number}, {}, on {}",
             setup.address,
@@ -388,6 +392,7 @@ impl Running {
                     self.script.call(c"hostBeganLate", &[Arg::Number(late)]);
                 }
             }
+            Message::Scrolled => drop(self.script.call(c"hostWake", &[])),
             Message::Resize(shape) => {
                 let closed = view.shape.keyboard > 0.0 && shape.keyboard == 0.0;
                 view.shape = shape;
@@ -477,6 +482,10 @@ impl Running {
     }
 
     fn pointer(&self, input: PointerInput) {
+        // A finger presses what the screen shows, which may have scrolled on.
+        if input.phase == Phase::Down {
+            self.catch_up();
+        }
         let scale = self.scale.get();
         let (x, y) = (input.x / scale, input.y / scale);
         let target = with(|page| match input.kind {
@@ -503,7 +512,6 @@ impl Running {
             Arg::Number(y as f64),
             Arg::Number(input.buttons as f64),
             Arg::Number(target.unwrap_or(0) as f64),
-            Arg::Number(input.at.saturating_duration_since(self.began).as_secs_f64() * 1e3),
         ];
         self.script.call(c"hostPointer", &args);
     }
@@ -547,6 +555,7 @@ impl Running {
     fn frame(&self, view: &mut View) {
         let clock = with(|page| page.document.clock());
         let now = with(|page| page.document.begin_frame());
+        self.catch_up();
         // A listener may ask for a callback in this frame.
         self.script.call(c"hostScrolled", &[]);
         // Before painting, or an animation that has ended is shown at rest until its listeners remove it.
@@ -577,6 +586,25 @@ impl Running {
         let args = [next.unwrap_or(-1.0), clock].map(Arg::Number);
         self.script.call(c"hostFrameEnd", &args);
         with(fields::tell);
+    }
+
+    /// Scrolls the page to where the display has it.
+    fn catch_up(&self) {
+        let scrolled = with(|page| {
+            let scrolls = &page.handle.scrolls;
+            page.document.set_scrolling(scrolls.moving());
+            let moved = scrolls.catch_up().into_iter();
+            let moved = moved.filter(|(number, by)| page.document.scroll_by(*number, *by));
+            moved.map(|(number, _)| number).collect::<Vec<_>>()
+        });
+        for number in scrolled {
+            let args = [
+                Arg::Number(number as f64),
+                Arg::Text("scroll"),
+                Arg::Text(""),
+            ];
+            self.script.call(c"hostMoved", &args);
+        }
     }
 
     fn tell_moved(&self) {

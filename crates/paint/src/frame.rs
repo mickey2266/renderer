@@ -1,8 +1,8 @@
 //! A recording as it looks at one time: its quads where they are then, in the draw calls they take.
 use crate::clips::{box_of, centre, fit, is_hollow, placed, tightest};
 use crate::drawing::{
-    Clip, Drawing, FILL, Inner, MaskGradient, Masks, PICTURE, Place, Quad, SHADOW, UNCLIPPED,
-    Under, Vertex,
+    Clip, Drawing, FILL, Inner, MaskGradient, Masks, PICTURE, Place, Quad, SHADOW, Scrolls,
+    UNCLIPPED, Under, Vertex, bounds, moved_by, place_of,
 };
 use crate::glass::{Colors, Glass};
 use crate::offscreen::Part;
@@ -73,16 +73,21 @@ pub struct Frame {
 
 /// All in ms.
 #[derive(Clone, Copy)]
-pub struct Clock {
+pub struct Clock<'a> {
     pub now: f64,
     /// When the recording was painted, and how much later it was first shown.
     pub painted: f64,
     pub late: f64,
+    /// Where scrollers are, in pixels.
+    pub scrolls: &'a Scrolls,
 }
 
-impl Clock {
+impl Clock<'_> {
     /// The time for a motion, as one that began as it was painted begins as it is shown.
     fn of(&self, motion: &Motion) -> f64 {
+        if let Some(along) = &motion.along {
+            return place_of(self.scrolls, along).unwrap_or_default();
+        }
         let is_new = (motion.start - self.painted).abs() < 1e-3;
         if is_new {
             self.now - self.late
@@ -136,6 +141,13 @@ impl Around {
 
     fn hides_all(&self) -> bool {
         self.clip.alpha <= 0.001 || self.clip.rect.is_zero_area()
+    }
+
+    /// Whether any of what covers `bounds` can be in sight.
+    fn shows(&self, bounds: Option<Rect>) -> bool {
+        bounds.is_none_or(|bounds| {
+            self.is_turned() || !self.rect(bounds).intersect(self.clip.rect).is_zero_area()
+        })
     }
 
     fn is_turned(&self) -> bool {
@@ -311,7 +323,7 @@ impl Frame {
         &mut self,
         drawing: &Drawing,
         (width, height): (u32, u32),
-        clock: Clock,
+        clock: Clock<'_>,
         is_opaque: impl Fn(u64) -> bool,
         mut has: impl FnMut(Sort) -> bool,
     ) {
@@ -342,7 +354,7 @@ impl Frame {
         }
     }
 
-    fn add(&mut self, drawing: &Drawing, around: &Around, clock: Clock) {
+    fn add(&mut self, drawing: &Drawing, around: &Around, clock: Clock<'_>) {
         let mut places = Places {
             panes: vec![None; drawing.glasses.len()],
             cuts: vec![None; drawing.cuts.len()],
@@ -358,13 +370,17 @@ impl Frame {
                 },
                 Place::Moving(motion) => {
                     let now = clock.of(motion);
-                    self.is_moving |= !motion.is_over(now);
+                    self.is_moving |= motion.along.is_none() && !motion.is_over(now);
                     motion.at(now)
                 }
+                Place::Scrolled(scroller, how) => Still {
+                    transform: Affine::translate(moved_by(clock.scrolls, *scroller, how)),
+                    ..Still::AT_REST
+                },
             };
             let cut = self.cut(drawing, inner.cut, around, &mut places);
             let around = around.within(inner, still, cut);
-            if around.hides_all() {
+            if around.hides_all() || !around.shows(inner.drawing.bounds) {
                 continue;
             }
             if around.is_turned() || inner.is_flat && around.clip.alpha < 0.999 {
@@ -376,7 +392,7 @@ impl Frame {
         self.add_quads(drawing, next..drawing.quads.len(), around, &mut places);
     }
 
-    fn add_flat(&mut self, drawing: &Drawing, around: &Around, clock: Clock) {
+    fn add_flat(&mut self, drawing: &Drawing, around: &Around, clock: Clock<'_>) {
         let mut frame = Frame {
             size: self.size,
             flat_count: self.flat_count,
@@ -818,12 +834,6 @@ fn flat_corners(area: Rect) -> [Vertex; 4] {
 
 fn box_of_quad(vertices: &[Vertex], quad: usize) -> Rect {
     bounds(&vertices[quad * 4..][..4])
-}
-
-pub fn bounds(corners: &[Vertex]) -> Rect {
-    let at = |v: &Vertex| Point::new(v.pos[0] as f64, v.pos[1] as f64);
-    let across = Rect::from_points(at(&corners[0]), at(&corners[3]));
-    across.union_pt(at(&corners[1])).union_pt(at(&corners[2]))
 }
 
 fn overlap(a: Rect, b: Rect) -> bool {
