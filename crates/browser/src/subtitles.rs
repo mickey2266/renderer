@@ -4,7 +4,7 @@
 use paint::Painter;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use subtitles::{Layer, Order};
 
 struct Shown {
@@ -124,10 +124,10 @@ impl Layers {
                 shown.is_open = true;
                 is_changed = true;
             }
-            let (picture, due) = shown.layer.take(when);
+            let (picture, due) = shown.layer.take(when, Duration::ZERO);
             if let Some(picture) = picture {
                 let retired = std::mem::take(&mut *shown.layer.retired().lock().unwrap());
-                painter.show_subtitles(shown.key, &picture, &retired);
+                painter.show_subtitles(shown.key, &picture.picture, &retired);
                 is_changed = true;
             }
             next = match (next, due) {
