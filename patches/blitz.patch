@@ -2838,16 +2838,18 @@ index e97afd6..9095f36 100644
 -pub use text::{GeneratedTextInputEvent, TextInputData};
 +pub use text::{GeneratedTextInputEvent, TextInputData, line_limit};
 diff --git a/packages/blitz-dom/src/node/node.rs b/packages/blitz-dom/src/node/node.rs
-index 9d6799a..caec957 100644
+index 9d6799a..98e4cd3 100644
 --- a/packages/blitz-dom/src/node/node.rs
 +++ b/packages/blitz-dom/src/node/node.rs
-@@ -1,4 +1,6 @@
+@@ -1,5 +1,7 @@
 +use super::SpecialElementData;
  use crate::Document;
+-use crate::layout::paint_tree::{HoistedPaintChild, StackingContext};
 +use crate::layout::damage::ALL_DAMAGE;
- use crate::layout::paint_tree::{HoistedPaintChild, StackingContext};
++use crate::layout::paint_tree::{HoistedPaintChild, StackingContext, hoisted_child_position};
  use bitflags::bitflags;
  use blitz_traits::events::{
+     BlitzPointerEvent, BlitzPointerId, BlitzScrollEvent, DomEventData, HitResult, PointerCoords,
 @@ -24,6 +26,7 @@ use style::dom::OpaqueNode;
  use style::invalidation::element::restyle_hints::RestyleHint;
  use style::properties::ComputedValues;
@@ -2992,19 +2994,53 @@ index 9d6799a..caec957 100644
              return true;
          }
  
-@@ -1629,26 +1672,32 @@ impl Node {
+@@ -1497,6 +1540,41 @@ impl Node {
+         self.hit_inner(x, y, scale, &mut None)
+     }
+ 
++    /// Whether the node's overflow clips away a point, given from its border box's corner.
++    fn clips_point(&self, x: f32, y: f32) -> bool {
++        // The root's clips to the window.
++        if self.is_root_element() {
++            return false;
++        }
++        let Some(style) = self.primary_styles() else {
++            return false;
++        };
++        let layout = self.final_layout();
++        let (size, border) = (layout.size, layout.border);
++        (style.clone_overflow_x() != Overflow::Visible
++            && (x < border.left || x > size.width - border.right))
++            || (style.clone_overflow_y() != Overflow::Visible
++                && (y < border.top || y > size.height - border.bottom))
++    }
++
++    /// Whether a box between this stacking context and what it hoisted clips away a point, given in the context's
++    /// content.
++    fn is_clipped_within(&self, hoisted: &Node, x: f32, y: f32) -> bool {
++        let tree = self.tree();
++        let mut next = hoisted.containing_block();
++        while let Some(around) = next.filter(|id| *id != self.id).and_then(|id| tree.get(id)) {
++            if around.is_element() {
++                let at = hoisted_child_position(tree, self.id, around.id);
++                let own = around.final_layout().location;
++                if around.clips_point(x - at.x - own.x, y - at.y - own.y) {
++                    return true;
++                }
++            }
++            next = around.containing_block();
++        }
++        false
++    }
++
+     /// [`hit`](Self::hit), also resolving the innermost overlay scrollbar
+     /// thumb under the point into `scrollbar` during the same descent (so
+     /// thumb hit-testing shares the exact coordinate handling — transforms
+@@ -1629,26 +1707,42 @@ impl Node {
              taffy::Point { x: 0.0, y: 0.0 }
          };
  
-+        let hoisted = self.stacking_context.as_ref();
-+        let hoisted = hoisted.filter(|_| matches_hoisted_content);
-+        let hit_hoisted = |hoisted_child: &HoistedPaintChild, scrollbar: &mut _| {
-+            let child = self.tree().get(hoisted_child.node_id)?;
-+            let pos = hoisted_child.position(self.tree(), self.id);
-+            child.hit_inner(x - pos.x, y - pos.y, scale, scrollbar)
-+        };
-+
-         // Positive z_index hoisted children
+-        // Positive z_index hoisted children
 -        if matches_hoisted_content {
 -            if let Some(hoisted) = &self.stacking_context {
 -                for hoisted_child in hoisted.pos_z_hoisted_children().rev() {
@@ -3018,7 +3054,24 @@ index 9d6799a..caec957 100644
 -                        return Some(hit);
 -                    }
 -                }
--            }
++        // What its overflow clips away isn't there to be hit.
++        let clips_point = self.clips_point(
++            x - self.scroll_offset().x as f32,
++            y - self.scroll_offset().y as f32,
++        );
++
++        let hoisted = self.stacking_context.as_ref();
++        let hoisted = hoisted.filter(|_| matches_hoisted_content && !clips_point);
++        let hit_hoisted = |hoisted_child: &HoistedPaintChild, scrollbar: &mut _| {
++            let child = self.tree().get(hoisted_child.node_id)?;
++            if self.is_clipped_within(child, x, y) {
++                return None;
+             }
++            let pos = hoisted_child.position(self.tree(), self.id);
++            child.hit_inner(x - pos.x, y - pos.y, scale, scrollbar)
++        };
++
++        // Positive z_index hoisted children
 +        let mut in_front = hoisted
 +            .iter()
 +            .flat_map(|h| h.pos_z_hoisted_children().rev());
@@ -3031,6 +3084,7 @@ index 9d6799a..caec957 100644
 -            let Some(child) = self.tree().get(*child_id) else {
 +        let paint_children = self.paint_children.borrow();
 +        let paint_children = paint_children.as_deref().unwrap_or_default();
++        let paint_children = if clips_point { &[] } else { paint_children };
 +        for index in (0..=paint_children.len()).rev() {
 +            let mut between = hoisted.iter().flat_map(|h| h.hoisted_before(index).rev());
 +            if let Some(hit) = between.find_map(|child| hit_hoisted(child, scrollbar)) {
@@ -3041,7 +3095,7 @@ index 9d6799a..caec957 100644
                  continue;
              };
              let child_position = child.position();
-@@ -1676,20 +1725,11 @@ impl Node {
+@@ -1676,32 +1770,13 @@ impl Node {
          }
  
          // Negative z_index hoisted children
@@ -3066,8 +3120,20 @@ index 9d6799a..caec957 100644
 +            return Some(hit);
          }
  
-         // Line boxes are clipped to the padding box on axes where overflow is not visible.
-@@ -1721,6 +1761,7 @@ impl Node {
+-        // Line boxes are clipped to the padding box on axes where overflow is not visible.
+-        let clips_point = self.primary_styles().is_some_and(|style| {
+-            let x = x - self.scroll_offset().x as f32;
+-            let y = y - self.scroll_offset().y as f32;
+-            (style.clone_overflow_x() != Overflow::Visible
+-                && (x < layout.border.left || x > size.width - layout.border.right))
+-                || (style.clone_overflow_y() != Overflow::Visible
+-                    && (y < layout.border.top || y > size.height - layout.border.bottom))
+-        });
+-
+         // Inline children
+         if self.flags.is_inline_root() {
+             let x = x - content_box_offset.x;
+@@ -1721,6 +1796,7 @@ impl Node {
                          && !text_node.primary_styles().is_some_and(|style| {
                              style.clone_pointer_events() == PointerEvents::None
                          })
@@ -3075,7 +3141,7 @@ index 9d6799a..caec957 100644
                      {
                          return Some(HitResult {
                              node_id,
-@@ -1734,7 +1775,7 @@ impl Node {
+@@ -1734,7 +1810,7 @@ impl Node {
          }
  
          // Self (this node)
@@ -3084,7 +3150,7 @@ index 9d6799a..caec957 100644
              return Some(HitResult {
                  node_id: self.id,
                  x: x - content_box_offset.x,
-@@ -1746,6 +1787,21 @@ impl Node {
+@@ -1746,6 +1822,21 @@ impl Node {
          None
      }
  
@@ -3106,7 +3172,7 @@ index 9d6799a..caec957 100644
      /// Find the inline root ancestor of this node (or self if this is an inline root).
      /// Returns None if no inline root ancestor exists.
      pub fn inline_root_ancestor(&self) -> Option<&Node> {
-@@ -1826,6 +1882,104 @@ impl Node {
+@@ -1826,6 +1917,104 @@ impl Node {
              .or_else(|| self.layout_parent.get())
      }
  
@@ -3211,7 +3277,7 @@ index 9d6799a..caec957 100644
      /// Computes the Document-relative coordinates of the `Node`
      pub fn absolute_position(&self, x: f32, y: f32) -> crate::util::Point<f32> {
          let x = x + self.final_layout().location.x - self.scroll_offset().x as f32;
-@@ -1937,7 +2091,8 @@ impl Node {
+@@ -1937,7 +2126,8 @@ impl Node {
              for item in line.items() {
                  match item {
                      PositionedLayoutItem::GlyphRun(glyph_run) => {
@@ -3221,7 +3287,7 @@ index 9d6799a..caec957 100644
                              continue;
                          }
                          let x0 = glyph_run.offset();
-@@ -1952,6 +2107,9 @@ impl Node {
+@@ -1952,6 +2142,9 @@ impl Node {
                          union(&mut line_rect, x0, y0, x1, y1);
                      }
                      PositionedLayoutItem::InlineBox(inline_box) => {
@@ -3231,7 +3297,7 @@ index 9d6799a..caec957 100644
                          if !is_in_target(NodeId::from_u64(inline_box.id)) {
                              continue;
                          }
-@@ -2120,7 +2278,7 @@ impl Node {
+@@ -2120,7 +2313,7 @@ impl Node {
      }
  
      /// Signed CSSOM scroll offsets, with zero at the initial scroll position.
@@ -3240,7 +3306,7 @@ index 9d6799a..caec957 100644
          let layout = self.final_layout();
          let reversed = layout.scrollable_overflow_rect.is_reversed();
          let width = layout.scroll_width() as f64;
-@@ -2137,6 +2295,14 @@ impl Node {
+@@ -2137,6 +2330,14 @@ impl Node {
          )
      }
  
