@@ -5,7 +5,7 @@ use paint::Painter;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use subtitles::{Layer, Order};
+use subtitles::{Layer, Order, Tally};
 
 struct Shown {
     layer: Layer,
@@ -108,8 +108,9 @@ impl Layers {
         drop(gone);
     }
 
-    /// Draws the pictures due by `when`. Says whether any changed, and when the next is due.
-    pub fn show(&self, painter: &mut Painter, when: Instant) -> (bool, Option<Instant>) {
+    /// Draws the pictures due `lead` from now. Says whether there were any, since when they were due, and when to draw
+    /// the next.
+    pub fn show(&self, painter: &mut Painter, lead: Duration) -> Drawn {
         let mut shared = self.0.lock().unwrap();
         for key in shared.closed.drain(..) {
             painter.close_subtitles(key);
@@ -117,24 +118,39 @@ impl Layers {
         if let Some(on_gpu) = shared.on_gpu.take() {
             painter.draw_subtitles_on_gpu(on_gpu);
         }
-        let (mut is_changed, mut next) = (false, None::<Instant>);
+        let now = Instant::now();
+        let mut drawn = Drawn::default();
         for shown in shared.shown.values_mut() {
             if !shown.is_open {
                 painter.open_subtitles(shown.key, shown.size);
                 shown.is_open = true;
-                is_changed = true;
+                drawn.is_changed = true;
             }
-            let (picture, due) = shown.layer.take(when, Duration::ZERO);
-            if let Some(picture) = picture {
+            let (taken, next) = shown.layer.take(now, lead);
+            if let Some(taken) = taken {
                 let retired = std::mem::take(&mut *shown.layer.retired().lock().unwrap());
-                painter.show_subtitles(shown.key, &picture.picture, &retired);
-                is_changed = true;
+                painter.show_subtitles(shown.key, &taken.picture, &retired);
+                drawn.is_changed = true;
+                drawn.due = drawn.due.or(taken.due);
             }
-            next = match (next, due) {
+            drawn.next = match (drawn.next, next) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
         }
-        (is_changed, next)
+        drawn
     }
+
+    /// How the first of them kept up since it was last asked; there is hardly ever another.
+    pub fn tally(&self) -> Option<Tally> {
+        let shared = self.0.lock().unwrap();
+        shared.shown.values().next().map(|s| s.layer.tally())
+    }
+}
+
+#[derive(Default)]
+pub struct Drawn {
+    pub is_changed: bool,
+    pub due: Option<Instant>,
+    pub next: Option<Instant>,
 }

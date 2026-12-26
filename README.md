@@ -104,7 +104,7 @@ Pictures never enter JavaScript. The page has their names and sizes, and one is 
 
 Everything becomes quads in a few draw calls, with rounded corners, borders, shadows, clips and fading edges computed in the shader. What covers much of the screen gets a program with only what it needs. Slow TVs have the least bandwidth for offscreen buffers, so few things use them: what shows through an element with a `backdrop-filter`, masks that are more than a gradient, content that turns or fades as one, and a picture whose new blur is still being decoded. They are drawn before the screen is, and kept for as long as nothing in them changes.
 
-Subtitles are rendered by libass on a thread of their own, ahead of the video's clock, and drawn from an atlas of their glyphs' masks, or blended into a texture by the processor.
+Subtitles are rendered by libass on a thread of their own, ahead of the video's clock, and drawn from an atlas of their glyphs' masks, or blended into a texture by the processor. On iOS and tvOS, where the system tells when a frame reached the screen, they are drawn that much before they are due, and the log has how close they came every 30 seconds.
 
 | Folder | What it holds |
 | --- | --- |

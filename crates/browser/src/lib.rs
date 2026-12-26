@@ -20,6 +20,8 @@ mod sockets;
 #[cfg(feature = "libass")]
 mod subtitles;
 mod threads;
+#[cfg(feature = "libass")]
+mod timing;
 mod trace;
 
 use document::Pace;
@@ -49,6 +51,11 @@ pub trait Screen: Send {
     fn detach(&mut self);
     /// Shows the frame, waiting for the display when it is ahead of it.
     fn swap(&mut self);
+    /// The frames that showed since it was last asked: how many swaps before the last one theirs was, and how long after
+    /// it each showed. None on a screen that can't tell.
+    fn shown(&mut self) -> Vec<(u64, Duration)> {
+        Vec::new()
+    }
     fn gl(&self) -> glow::Context;
 }
 

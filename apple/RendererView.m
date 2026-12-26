@@ -3,6 +3,7 @@
 #import "DisplayTurns.h"
 #import "FieldInput.h"
 #import "FocusGrid.h"
+#import "TimedLayer.h"
 #import "renderer.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <os/log.h>
@@ -26,6 +27,8 @@ static const NSUInteger kStorageMost = 400 << 10;
 @implementation RendererView {
   Renderer *_renderer;
   AngleSurface *_surface;
+  /// The view's own layer, which only the main thread may ask it for.
+  TimedLayer *_timed;
   DisplayTurns *_turns;
   BOOL _isAttached;
   NSMutableDictionary<NSNumber *, NSTimer *> *_held;
@@ -47,7 +50,7 @@ static const NSUInteger kStorageMost = 400 << 10;
 }
 
 + (Class)layerClass {
-  return CAMetalLayer.class;
+  return TimedLayer.class;
 }
 
 static AngleSurface *surfaceOf(void *view) {
@@ -63,8 +66,13 @@ static void detachSurface(void *view) {
 }
 
 static void swapSurface(void *view) {
+  [((__bridge RendererView *)view)->_timed handOver];
   [surfaceOf(view) swap];
   [((__bridge RendererView *)view)->_turns wait];
+}
+
+static int shownFrames(void *view, RendererShown *frames, int most) {
+  return [((__bridge RendererView *)view)->_timed takeShown:frames most:most];
 }
 
 static const void *functionNamed(void *view, const char *name) {
@@ -137,7 +145,8 @@ static void logLine(int level, const char *line) {
   UIScreen *screen = UIScreen.mainScreen;
   self.layer.contentsScale = screen.nativeScale;
   self.layer.opaque = !_seeThrough;
-  _surface = [[AngleSurface alloc] initWithLayer:(CAMetalLayer *)self.layer];
+  _timed = (TimedLayer *)self.layer;
+  _surface = [[AngleSurface alloc] initWithLayer:_timed];
   __weak RendererView *weakSelf = self;
   _turns = [[DisplayTurns alloc] initWithChange:^(float refreshRate) {
     RendererView *view = weakSelf;
@@ -212,7 +221,7 @@ static void logLine(int level, const char *line) {
       .is_see_through = _seeThrough,
       .reduced_motion = UIAccessibilityIsReduceMotionEnabled(),
       .more_contrast = UIAccessibilityDarkerSystemColorsEnabled(),
-      .screen = {(__bridge void *)self, attachSurface, detachSurface, swapSurface, functionNamed},
+      .screen = {(__bridge void *)self, attachSurface, detachSurface, swapSurface, shownFrames, functionNamed},
   };
   _renderer = renderer_start(&start, tell, (__bridge void *)self);
 
