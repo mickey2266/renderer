@@ -195,7 +195,14 @@ impl Shown {
                 section(c"idle", || from.recv_timeout(rest))
             };
             match order {
-                Ok(order) => self.take(order),
+                // All there are, as each frame waits for the screen: a finger's movements come as often, and the
+                // page's next recording would wait behind them.
+                Ok(order) => {
+                    self.take(order);
+                    while let Ok(order) = from.try_recv() {
+                        self.take(order);
+                    }
+                }
                 Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {}
             }
