@@ -13,8 +13,10 @@ use std::time::{Duration, Instant};
 
 const AHEAD_MS: f64 = 2000.0;
 const MOMENTS: usize = 48;
-/// Of the pictures queued and the masks nothing shows that are kept for when they show again.
+/// Of the pictures queued for a frame of `QUEUED_PIXELS`, and in proportion for a larger one, whose masks are larger.
 const QUEUED_BYTES: usize = 16 << 20;
+const QUEUED_PIXELS: usize = 1920 * 1080;
+/// Of the masks nothing shows that are kept for when they show again.
 const KEPT_BYTES: usize = 8 << 20;
 const FRAME_MS: f64 = 1001.0 / 24.0;
 /// A clock this far from where the last one would be now was a seek.
@@ -63,11 +65,18 @@ impl Clock {
         self.position_ms + since * self.rate
     }
 
-    /// When the video reaches `ms`, if it moves.
+    /// When the video reaches or reached `ms`, if it moves.
     fn when(&self, ms: f64) -> Option<Instant> {
-        (self.rate > 0.0).then(|| {
-            self.at + Duration::from_secs_f64(((ms - self.position_ms) / self.rate).max(0.0) / 1e3)
-        })
+        if self.rate <= 0.0 {
+            return None;
+        }
+        let from = (ms - self.position_ms) / self.rate / 1e3;
+        let by = Duration::from_secs_f64(from.abs());
+        if from < 0.0 {
+            self.at.checked_sub(by)
+        } else {
+            self.at.checked_add(by)
+        }
     }
 }
 
@@ -75,6 +84,27 @@ struct Moment {
     /// On the video's clock.
     ms: f64,
     picture: Arc<Picture>,
+    /// Rendered before a font came, so it's shown only until it's rendered again.
+    is_stale: bool,
+    /// Due before it could be rendered, as the first after a seek is, or one rendered again as it shows.
+    is_catching_up: bool,
+}
+
+/// How the rendering kept up since it was last asked.
+#[derive(Default, Clone, Copy, Debug)]
+pub struct Tally {
+    /// The video's frames left out, as they were over before they could be rendered.
+    pub skipped: usize,
+    /// The longest a picture took to render.
+    pub slowest: Duration,
+    /// The least that was rendered ahead as a picture showed.
+    pub least_ahead_ms: Option<f64>,
+}
+
+/// A picture to show, and when it was due, if the video moves and it could be ready by then.
+pub struct Taken {
+    pub picture: Arc<Picture>,
+    pub due: Option<Instant>,
 }
 
 #[derive(Default)]
@@ -85,6 +115,9 @@ struct Queue {
     generation: u64,
     /// The display knows no moment to wake for, so the next one queued wakes it.
     is_waited: bool,
+    /// How long before it shows the display takes a picture.
+    lead: Duration,
+    tally: Tally,
 }
 
 impl Queue {
@@ -96,8 +129,30 @@ impl Queue {
         self.is_waited = true;
     }
 
+    /// The moments look different now, but near enough to show until each is rendered again.
+    fn make_stale(&mut self) {
+        for moment in &mut self.moments {
+            moment.is_stale = true;
+        }
+        self.generation += 1;
+        self.is_waited = true;
+    }
+
+    /// A stale moment to render again, from the one that shows at `ms` on.
+    fn stale(&self, ms: f64) -> Option<f64> {
+        let over = self.moments.iter().skip(1).take_while(|m| m.ms <= ms);
+        let from = self.moments.iter().skip(over.count());
+        from.filter(|m| m.is_stale).map(|m| m.ms).next()
+    }
+
+    /// What the pictures hold, one that shows for many moments counted once, and so a mask that many show.
     fn bytes(&self) -> usize {
-        self.moments.iter().map(|m| m.picture.bytes).sum()
+        let Some(first) = self.moments.front() else {
+            return 0;
+        };
+        let after = self.moments.iter().zip(self.moments.iter().skip(1));
+        let fresh = after.filter(|(a, b)| !Arc::ptr_eq(&a.picture, &b.picture));
+        first.picture.bytes + fresh.map(|(_, b)| b.picture.fresh_bytes).sum::<usize>()
     }
 }
 
@@ -130,6 +185,8 @@ impl Layer {
             queue: queue.clone(),
             frame_ms: FRAME_MS,
             delay_ms: 0.0,
+            most_bytes: QUEUED_BYTES,
+            took: Duration::ZERO,
             last: None,
             families: HashMap::new(),
             wake: Box::new(wake),
@@ -178,45 +235,53 @@ impl Layer {
         &self.retired
     }
 
-    /// The picture to show at `when`, if another than the last, and when the next one is due.
-    pub fn take(&mut self, when: Instant) -> (Option<Arc<Picture>>, Option<Instant>) {
+    /// The picture to draw at `now` for it to show `lead` later, if another than the last, and when to draw the next.
+    pub fn take(&mut self, now: Instant, lead: Duration) -> (Option<Taken>, Option<Instant>) {
         let mut queue = self.queue.lock().unwrap();
+        queue.lead = lead;
         let Some(clock) = queue.clock else {
             return (None, None);
         };
-        let now = clock.at(when);
+        let ms = clock.at(now + lead);
         let mut taken = false;
-        while queue.moments.get(1).is_some_and(|next| next.ms <= now) {
+        while queue.moments.get(1).is_some_and(|next| next.ms <= ms) {
             queue.moments.pop_front();
             taken = true;
         }
-        let picture = queue
-            .moments
-            .front()
-            .filter(|m| m.ms <= now)
-            .map(|m| m.picture.clone());
-        let next = match queue
+        let shown = queue.moments.front().filter(|m| m.ms <= ms);
+        let is_another = |m: &&Moment| {
+            let shown = self.shown.as_ref();
+            shown.is_none_or(|shown| !Arc::ptr_eq(&m.picture, shown))
+        };
+        let another = shown.filter(is_another).map(|m| Taken {
+            picture: m.picture.clone(),
+            due: clock.when(m.ms).filter(|_| !m.is_catching_up),
+        });
+        let next = queue
             .moments
             .get(1)
-            .or(queue.moments.front().filter(|m| m.ms > now))
-        {
-            Some(next) => clock.when(next.ms),
-            None => None,
-        };
+            .or(queue.moments.front().filter(|m| m.ms > ms))
+            .and_then(|next| clock.when(next.ms))
+            .map(|due| due.checked_sub(lead).unwrap_or(due));
         queue.is_waited |= next.is_none();
+        if let Some(another) = &another {
+            self.shown = Some(another.picture.clone());
+            if another.due.is_some() {
+                let ahead = queue.moments.back().map_or(0.0, |last| last.ms - ms);
+                let least = &mut queue.tally.least_ahead_ms;
+                *least = Some(least.map_or(ahead, |least| least.min(ahead)));
+            }
+        }
         drop(queue);
         if taken {
             self.order(Order::Taken);
         }
-        let changed = match (&picture, &self.shown) {
-            (Some(new), Some(old)) => !Arc::ptr_eq(new, old),
-            (Some(_), None) => true,
-            (None, _) => false,
-        };
-        if changed {
-            self.shown = picture.clone();
-        }
-        (picture.filter(|_| changed), next)
+        (another, next)
+    }
+
+    /// Starts the next one over.
+    pub fn tally(&self) -> Tally {
+        std::mem::take(&mut self.queue.lock().unwrap().tally)
     }
 }
 
@@ -233,6 +298,10 @@ struct Worker {
     queue: Arc<Mutex<Queue>>,
     frame_ms: f64,
     delay_ms: f64,
+    /// The most the queue may hold.
+    most_bytes: usize,
+    /// How long the last picture that differed took.
+    took: Duration,
     /// What it rendered last, which an unchanged moment shares.
     last: Option<Arc<Picture>>,
     families: HashMap<(Option<PathBuf>, u32), String>,
@@ -271,10 +340,20 @@ impl Worker {
                 }
                 return;
             }
-            Order::Fonts(fonts) => self
-                .ass
-                .add_fonts(fonts.iter().map(|(n, d)| (n.as_str(), &d[..]))),
-            Order::FrameSize(w, h) => self.ass.set_frame_size(w, h),
+            // Most lines don't use it, and one that does is right soon enough: what's ready stays until it's rendered
+            // again, as nothing would be ready for the lines due meanwhile.
+            Order::Fonts(fonts) => {
+                self.ass
+                    .add_fonts(fonts.iter().map(|(n, d)| (n.as_str(), &d[..])));
+                self.last = None;
+                self.queue.lock().unwrap().make_stale();
+                return;
+            }
+            Order::FrameSize(w, h) => {
+                let pixels = w.max(0) as usize * h.max(0) as usize;
+                self.most_bytes = QUEUED_BYTES * pixels.max(QUEUED_PIXELS) / QUEUED_PIXELS;
+                self.ass.set_frame_size(w, h);
+            }
             Order::VideoSize(w, h) => self.ass.set_storage_size(w, h),
             Order::FontScale(scale) => self.ass.set_font_scale(scale),
             Order::LinePosition(percent) => self.ass.set_line_position(percent),
@@ -321,50 +400,93 @@ impl Worker {
 
     /// Renders the next moment if there's room for it; returns how long to wait before looking again.
     fn render_ahead(&mut self) -> Duration {
-        let (ms, generation) = {
-            let queue = self.queue.lock().unwrap();
+        let (ms, is_first, is_again, generation) = {
+            let mut queue = self.queue.lock().unwrap();
             let Some(clock) = queue.clock else {
                 return Duration::MAX;
             };
-            let now = clock.at(Instant::now());
+            // What the display takes now shows this much later.
+            let showing = Instant::now() + queue.lead;
+            let now = clock.at(showing);
+            let again = queue.stale(now);
             let full = queue.moments.len() >= MOMENTS
-                || queue.bytes() >= QUEUED_BYTES
+                || queue.bytes() >= self.most_bytes
                 || queue.moments.back().is_some_and(|m| m.ms > now + AHEAD_MS)
                 || (clock.rate == 0.0 && !queue.moments.is_empty());
-            if full {
+            if full && again.is_none() {
                 return Duration::MAX;
             }
             // On the video's frame grid, as its frames show: the one showing, or the one after the last queued.
-            let ms = match queue.moments.back() {
+            let last = queue.moments.back().map(|last| last.ms);
+            let ms = match last {
+                _ if again.is_some() => again.unwrap(),
                 _ if clock.rate == 0.0 => clock.position_ms,
-                None => (now / self.frame_ms).floor() * self.frame_ms,
+                None => self.frame_at(now),
                 Some(last) => {
-                    ((last.ms + self.frame_ms * 0.5) / self.frame_ms).ceil() * self.frame_ms
+                    let next = self.frame_at(last + self.frame_ms * 1.5);
+                    if next + self.frame_ms <= now {
+                        // Over already: on to the one that shows once this is rendered, or every later one would be
+                        // as late or later.
+                        let ready = self.frame_at(clock.at(showing + self.took)).max(next);
+                        queue.tally.skipped += ((ready - next) / self.frame_ms).round() as usize;
+                        ready
+                    } else {
+                        next
+                    }
                 }
             };
-            (ms, queue.generation)
+            (ms, last.is_none(), again.is_some(), queue.generation)
         };
-        let picture = self.render(ms - self.delay_ms);
+        let began = Instant::now();
+        let (picture, is_new) = self.render(ms - self.delay_ms);
+        let took = began.elapsed();
+        if is_new {
+            self.took = took;
+        }
         let mut queue = self.queue.lock().unwrap();
         if queue.generation != generation {
             return Duration::ZERO;
         }
-        queue.moments.push_back(Moment { ms, picture });
-        let is_waited = std::mem::take(&mut queue.is_waited);
+        queue.tally.slowest = queue.tally.slowest.max(took);
+        let mut wakes = false;
+        if is_again {
+            let now = queue.clock.map(|c| c.at(Instant::now() + queue.lead));
+            // Gone if it's over.
+            if let Some(moment) = queue.moments.iter_mut().find(|m| m.ms == ms) {
+                moment.picture = picture;
+                moment.is_stale = false;
+                wakes = now.is_some_and(|now| ms <= now);
+                moment.is_catching_up |= wakes;
+            }
+        } else {
+            queue.moments.push_back(Moment {
+                ms,
+                picture,
+                is_stale: false,
+                is_catching_up: is_first,
+            });
+        }
+        wakes |= std::mem::take(&mut queue.is_waited);
         drop(queue);
-        if is_waited {
+        if wakes {
             (self.wake)();
         }
         Duration::ZERO
     }
 
-    fn render(&mut self, ms: f64) -> Arc<Picture> {
+    /// The start of the video's frame that shows at `ms`.
+    fn frame_at(&self, ms: f64) -> f64 {
+        (ms / self.frame_ms).floor() * self.frame_ms
+    }
+
+    /// The picture at `ms`, and whether it's another than the last.
+    fn render(&mut self, ms: f64) -> (Arc<Picture>, bool) {
         let (images, changed) = self.ass.render(ms.round() as i64);
         if let Some(last) = self.last.as_ref().filter(|_| !changed) {
-            return last.clone();
+            return (last.clone(), false);
         }
         let picture = Arc::new(self.masks.picture(&images));
         self.last = Some(picture.clone());
-        picture
+        (picture, true)
     }
 }
