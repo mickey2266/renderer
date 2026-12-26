@@ -2,7 +2,7 @@ use crate::atlas::{self, Drawn, Entry};
 use crate::clips::{centre, fit, placed, tightest};
 use crate::drawing::{
     Clip, Cut, Drawing, FILL, GLASS, Inner, MASK, MaskGradient, PICTURE, PictureUse, Place, Quad,
-    RADIAL, SHADOW, Vertex,
+    RADIAL, SHADOW, Vertex, shift_of,
 };
 use crate::glass::{Glass, Recipe, uncovered};
 use crate::painted;
@@ -13,8 +13,8 @@ use crate::tint::Tint;
 use anyrender::filters::FilterEffect;
 use anyrender::{
     AntiAliasing, BoxShadowKind, CURRENT_COLOR, Filter, Glyph, GlyphPixelSnap, MaskMode, Motion,
-    NonUniformRoundedRect, NormalizedCoord, Paint, PaintRef, PaintScene, RenderContext, Still,
-    Timeline,
+    NonUniformRoundedRect, NormalizedCoord, Paint, PaintRef, PaintScene, RenderContext, Sides,
+    Still, Timeline,
 };
 use kurbo::{Affine, BezPath, PathEl, Point, Rect, Shape, Stroke, Vec2};
 use peniko::color::Srgb;
@@ -80,6 +80,13 @@ enum Begun {
         scroller: u64,
         at: Vec2,
         is_pinned: bool,
+        around: Vec2,
+    },
+    Stuck {
+        scroller: u64,
+        at: Vec2,
+        sides: [Sides; 2],
+        around: Vec2,
     },
     Flat,
 }
@@ -274,6 +281,30 @@ impl<'a> Scene<'a> {
         *self.layers.last().unwrap()
     }
 
+    /// Whether what is painted now can be moved by itself.
+    fn can_scroll(&self) -> bool {
+        let is_filtered = self
+            .layers
+            .iter()
+            .any(|l| l.blur > 0.0 || l.shade.is_some());
+        self.layer().kind != LayerKind::Mask && !is_filtered
+    }
+
+    /// How far the boxes around what is painted are moved to stick to a scroller.
+    fn stuck_by(&self, scroller: u64) -> Vec2 {
+        let mut outer = self.outer.iter().rev().flatten();
+        let stuck = outer.find_map(|outer| match &outer.begun {
+            Begun::Stuck {
+                scroller: held_by,
+                sides,
+                around,
+                ..
+            } if *held_by == scroller => Some(*around + shift_of(sides, Vec2::ZERO)),
+            _ => None,
+        });
+        stuck.unwrap_or_default()
+    }
+
     fn clip(&self) -> Clip {
         self.layer().clip
     }
@@ -302,10 +333,23 @@ impl<'a> Scene<'a> {
                 scroller,
                 at,
                 is_pinned,
+                around,
             } => Place::Scrolled {
                 scroller,
                 at,
                 is_pinned,
+                around,
+            },
+            Begun::Stuck {
+                scroller,
+                at,
+                sides,
+                around,
+            } => Place::Stuck {
+                scroller,
+                at,
+                sides,
+                around,
             },
             Begun::Kept {
                 id,
@@ -938,11 +982,7 @@ impl PaintScene for Scene<'_> {
     }
 
     fn begin_scrolled(&mut self, scroller: u64, at: Vec2, is_pinned: bool) -> bool {
-        let is_filtered = self
-            .layers
-            .iter()
-            .any(|l| l.blur > 0.0 || l.shade.is_some());
-        if self.layer().kind == LayerKind::Mask || is_filtered {
+        if !self.can_scroll() {
             return false;
         }
         if !is_pinned {
@@ -952,6 +992,22 @@ impl PaintScene for Scene<'_> {
             scroller,
             at,
             is_pinned,
+            around: self.stuck_by(scroller),
+        };
+        self.begin(begun, Layer::open(EVERYWHERE));
+        true
+    }
+
+    fn begin_stuck(&mut self, scroller: u64, at: Vec2, sides: [Sides; 2]) -> bool {
+        if !self.can_scroll() {
+            return false;
+        }
+        let around = self.stuck_by(scroller);
+        let begun = Begun::Stuck {
+            scroller,
+            at,
+            sides,
+            around,
         };
         self.begin(begun, Layer::open(EVERYWHERE));
         true

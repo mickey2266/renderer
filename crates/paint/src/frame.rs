@@ -2,7 +2,7 @@
 use crate::clips::{box_of, centre, fit, is_hollow, placed, tightest};
 use crate::drawing::{
     Clip, Drawing, FILL, Inner, MaskGradient, Masks, PICTURE, Place, Quad, SHADOW, UNCLIPPED,
-    Under, Vertex,
+    Under, Vertex, shift_of,
 };
 use crate::glass::{Colors, Glass};
 use crate::offscreen::Part;
@@ -101,6 +101,8 @@ struct Around {
     clip: Clip,
     masks: Masks,
     cut: Option<u16>,
+    /// The scroller of the last sticky box around it, and how far that and those around it are moved to stick.
+    stuck: Option<(u64, Vec2)>,
 }
 
 /// Where a drawing's glasses and cuts are among the frame's.
@@ -116,6 +118,7 @@ impl Around {
             clip: Clip::new(clip),
             masks: Masks::default(),
             cut: None,
+            stuck: None,
         }
     }
 
@@ -133,7 +136,14 @@ impl Around {
             },
             masks: self.masks_over(&inner.masks),
             cut,
+            stuck: self.stuck,
         }
+    }
+
+    /// How far the sticky boxes around it are moved to stick to a scroller.
+    fn stuck_by(&self, scroller: u64) -> Vec2 {
+        let stuck = self.stuck.filter(|(held_by, _)| *held_by == scroller);
+        stuck.map_or(Vec2::ZERO, |(_, shift)| shift)
     }
 
     fn hides_all(&self) -> bool {
@@ -353,6 +363,7 @@ impl Frame {
         for inner in &drawing.inner {
             self.add_quads(drawing, next..inner.above, around, &mut places);
             next = inner.above;
+            let mut stuck = around.stuck;
             let still = match &inner.place {
                 Place::Moved(offset) => Still {
                     transform: Affine::translate(*offset),
@@ -380,20 +391,49 @@ impl Frame {
                     scroller,
                     at,
                     is_pinned,
+                    around: had_stuck,
                 } => {
                     let by = clock
                         .scrolled
                         .get(scroller)
-                        .map_or(Vec2::ZERO, |now| *now - *at);
-                    let by = if *is_pinned { by } else { -by };
+                        .map_or(Vec2::ZERO, |now| *now - *at)
+                        .round();
+                    let by = if *is_pinned {
+                        by - (around.stuck_by(*scroller) - *had_stuck)
+                    } else {
+                        -by
+                    };
                     Still {
-                        transform: Affine::translate(by.round()),
+                        transform: Affine::translate(by),
+                        ..Still::AT_REST
+                    }
+                }
+                Place::Stuck {
+                    scroller,
+                    at,
+                    sides,
+                    around: had_stuck,
+                } => {
+                    // Rounded as the content it is in is, for it to stay still against the scroller.
+                    let by = clock
+                        .scrolled
+                        .get(scroller)
+                        .map_or(Vec2::ZERO, |now| (*now - *at).round());
+                    // What the boxes around it stick by leaves it nearer to where it sticks itself.
+                    let outer = around.stuck_by(*scroller);
+                    let shift = shift_of(sides, by - (outer - *had_stuck));
+                    stuck = Some((*scroller, outer + shift));
+                    Still {
+                        transform: Affine::translate(shift - shift_of(sides, Vec2::ZERO)),
                         ..Still::AT_REST
                     }
                 }
             };
             let cut = self.cut(drawing, inner.cut, around, &mut places);
-            let around = around.within(inner, still, cut);
+            let around = Around {
+                stuck,
+                ..around.within(inner, still, cut)
+            };
             if around.hides_all() {
                 continue;
             }
@@ -417,7 +457,11 @@ impl Frame {
         if is_turned {
             window = around.transform.inverse().transform_rect_bbox(window);
         }
-        frame.add(drawing, &Around::new(window), clock);
+        let own = Around {
+            stuck: around.stuck,
+            ..Around::new(window)
+        };
+        frame.add(drawing, &own, clock);
         self.is_moving |= frame.is_moving;
         let boxes = (0..frame.quads.len()).map(|quad| box_of_quad(&frame.vertices, quad));
         let Some(mut area) = boxes.reduce(|a, b| a.union(b)).map(|area| area.expand()) else {
