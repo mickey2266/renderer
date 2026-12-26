@@ -105,12 +105,20 @@ impl App for Host {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct ShownFrame {
+    ago: u64,
+    after: f64,
+}
+
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Screen {
     data: *mut c_void,
     attach: extern "C" fn(*mut c_void) -> *const c_char,
     detach: extern "C" fn(*mut c_void),
     swap: extern "C" fn(*mut c_void),
+    shown: extern "C" fn(*mut c_void, *mut ShownFrame, c_int) -> c_int,
     function: extern "C" fn(*mut c_void, *const c_char) -> *const c_void,
 }
 
@@ -132,6 +140,15 @@ impl browser::Screen for Screen {
 
     fn swap(&mut self) {
         (self.swap)(self.data);
+    }
+
+    fn shown(&mut self) -> Vec<(u64, Duration)> {
+        let mut frames = [ShownFrame::default(); 16];
+        let count = (self.shown)(self.data, frames.as_mut_ptr(), frames.len() as c_int);
+        let frames = frames.iter().take(count.max(0) as usize);
+        frames
+            .map(|f| (f.ago, Duration::from_secs_f64(f.after.clamp(0.0, 10.0))))
+            .collect()
     }
 
     fn gl(&self) -> glow::Context {
