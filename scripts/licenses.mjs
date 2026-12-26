@@ -31,7 +31,8 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--renderer') {
       const text = readFileSync(join(import.meta.dirname, '../LICENSE'), 'utf8').trim();
-      const url = 'https://github.com/AIOStreams/renderer';
+      // A fork's builds hold its own source.
+      const url = `https://github.com/${process.env.GITHUB_REPOSITORY ?? 'AIOStreams/renderer'}`;
       out.add({ name: 'AIOStreams renderer', version: args[++i], licence: 'AGPL-3.0-only', url }, [text]);
       const chromium = readFileSync(join(import.meta.dirname, '../dom/LICENSE.chromium'), 'utf8').trim();
       out.add({ name: 'Chromium', licence: 'BSD-3-Clause', url: 'https://www.chromium.org' }, [chromium]);
