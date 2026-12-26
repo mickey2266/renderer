@@ -111,6 +111,8 @@ pub struct Picture {
     pub carried: Vec<Carried>,
     /// What its masks hold, the shared counted in full.
     pub bytes: usize,
+    /// Of those, what no picture before it held.
+    pub fresh_bytes: usize,
     spares: Arc<Mutex<Vec<Vec<u8>>>>,
 }
 
@@ -164,8 +166,10 @@ fn new_id() -> u64 {
     NEXT_ID.fetch_add(1, Ordering::Relaxed)
 }
 
-/// Finding the masks nothing shows means looking at every mask, so it's done this many pictures apart.
+/// Finding the masks nothing shows means looking at every mask, so it's done this many pictures apart, or once this
+/// many times what is kept of them has been made since.
 const TRIM_EVERY: u64 = 24;
+const TRIM_PAST: usize = 2;
 
 struct Kept {
     mask: Arc<Mask>,
@@ -187,6 +191,8 @@ pub struct MaskStore {
     pictures: u64,
     /// Bytes of masks nothing shows that are kept for when they show again.
     keep: usize,
+    /// Bytes of the masks made since it last let go of any.
+    made: usize,
     retired: Arc<Mutex<Vec<u64>>>,
     spares: Arc<Mutex<Vec<Vec<u8>>>>,
 }
@@ -197,6 +203,7 @@ impl MaskStore {
             masks: HashMap::new(),
             pictures: 0,
             keep,
+            made: 0,
             retired: Default::default(),
             spares: Default::default(),
         }
@@ -258,6 +265,7 @@ impl MaskStore {
         let mut block = self.spare(block_width * block_height);
         let mut placed = Vec::with_capacity(images.len());
         let mut carried = Vec::new();
+        let mut fresh_bytes = block.capacity();
         for (image, slot) in images.iter().zip(slots) {
             let Slot {
                 mask,
@@ -270,7 +278,10 @@ impl MaskStore {
             }
             let source = match mask {
                 None => Source::Own { x: bx, y: by },
-                Some((mask, _)) => {
+                Some((mask, fresh)) => {
+                    if fresh {
+                        fresh_bytes += mask.pixels.len();
+                    }
                     if in_block {
                         carried.push(Carried {
                             mask: mask.clone(),
@@ -290,7 +301,8 @@ impl MaskStore {
                 color: image.color,
             });
         }
-        if self.pictures.is_multiple_of(TRIM_EVERY) {
+        if self.pictures.is_multiple_of(TRIM_EVERY) || self.made > TRIM_PAST * self.keep {
+            self.made = 0;
             self.trim();
         }
         let shared = placed.iter().filter_map(|p| match &p.source {
@@ -300,6 +312,7 @@ impl MaskStore {
         Picture {
             id: new_id(),
             bytes: block.capacity() + shared.sum::<usize>(),
+            fresh_bytes,
             placed,
             block,
             block_width,
@@ -326,6 +339,7 @@ impl MaskStore {
             kept.used = self.pictures;
             return (kept.mask.clone(), false);
         }
+        self.made += width * height;
         let mut pixels = vec![0; width * height].into_boxed_slice();
         copy(image, &mut pixels, width);
         let mask = Arc::new(Mask {
