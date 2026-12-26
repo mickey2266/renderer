@@ -4,6 +4,8 @@ use crate::pictures::Pictures;
 #[cfg(feature = "libass")]
 use crate::subtitles::Layers;
 use crate::threads::{DISPLAY, set_priority};
+#[cfg(feature = "libass")]
+use crate::timing::Timing;
 use crate::trace::section;
 use crate::{Handle, Message, Screen, Window};
 use document::Pace;
@@ -76,6 +78,8 @@ impl Display {
             subtitles,
             #[cfg(feature = "libass")]
             subtitles_due: None,
+            #[cfg(feature = "libass")]
+            timing: Timing::new(),
             is_see_through,
             programs,
             is_attached: false,
@@ -167,6 +171,8 @@ struct Shown {
     subtitles: Layers,
     #[cfg(feature = "libass")]
     subtitles_due: Option<Instant>,
+    #[cfg(feature = "libass")]
+    timing: Timing,
     is_see_through: bool,
     programs: PathBuf,
     is_attached: bool,
@@ -286,6 +292,8 @@ impl Shown {
 
     fn set_refresh_rate(&mut self, refresh_rate: f32) {
         self.pace.refresh = 1000.0 / refresh_rate as f64;
+        #[cfg(feature = "libass")]
+        self.timing.refresh_rate_changed();
     }
 
     fn attach(&mut self, window: Window) -> Result<(), String> {
@@ -308,13 +316,20 @@ impl Shown {
         };
         // Before the pictures are fetched, as a layer's surface is one of them.
         #[cfg(feature = "libass")]
-        {
-            let (is_changed, due) = section(c"subtitles", || {
-                self.subtitles.show(painter, Instant::now())
-            });
-            self.subtitles_due = due;
-            self.is_due |= is_changed;
-        }
+        let (subtitles, began) = {
+            self.timing.listen(&mut *self.screen);
+            if self.timing.is_telling()
+                && let Some(tally) = self.subtitles.tally()
+            {
+                self.timing.log(tally);
+            }
+            let began = Instant::now();
+            let lead = self.timing.lead();
+            let drawn = section(c"subtitles", || self.subtitles.show(painter, lead));
+            self.subtitles_due = drawn.next;
+            self.is_due |= drawn.is_changed;
+            (drawn, began)
+        };
         let fetched = section(c"fetch", || painter.fetch(&self.pictures));
         self.is_waiting = fetched.is_waiting;
         if !self.is_due && !self.is_moving && !fetched.is_any_new {
@@ -353,6 +368,8 @@ impl Shown {
             if let Some(done) = self.capture.take() {
                 let _ = done.send(painter.read_screen());
             }
+            #[cfg(feature = "libass")]
+            self.timing.hands_over(began, subtitles.due);
             section(c"swap", || self.screen.swap());
         }
     }

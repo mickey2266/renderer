@@ -46,6 +46,12 @@ enum {
 // Called on the renderer's threads.
 typedef void (*RendererTell)(void *data, int kind, const char *text, int flag);
 
+// A frame that showed: how many swaps before the last one its own was, and how many seconds after its own it showed.
+typedef struct {
+  uint64_t ago;
+  double after;
+} RendererShown;
+
 // OpenGL ES 2 or 3, called on the display's thread alone.
 typedef struct {
   void *data;
@@ -53,6 +59,8 @@ typedef struct {
   const char *(*attach)(void *data);
   void (*detach)(void *data);
   void (*swap)(void *data);
+  // Writes up to `most` of the frames that showed since it was last asked to `frames`, and returns how many.
+  int (*shown)(void *data, RendererShown *frames, int most);
   const void *(*function)(void *data, const char *name);
 } RendererScreen;
 
