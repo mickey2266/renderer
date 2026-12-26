@@ -1,0 +1,69 @@
+# This fork's own releases: the framework for iOS and tvOS alone, for the AIOStreams iPhone, iPad and Apple TV apps, which
+# fetch renderer-apple.zip from a release. Upstream's Release workflow builds every platform, and its Android and Linux
+# jobs need V8 releases that only upstream has. A tag apple-* builds and publishes; so does a manual run given a tag,
+# which the release then creates on the commit built. Without one it only builds, as an artifact.
+name: Apple
+
+on:
+  push:
+    tags: ['apple-*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to publish (apple-*), created on this commit; empty builds only
+        required: false
+
+permissions:
+  contents: write
+
+jobs:
+  apple:
+    runs-on: getmac
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src
+          targets: aarch64-apple-ios, aarch64-apple-ios-sim, x86_64-apple-ios
+      - name: libass and ANGLE
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for system in ios tvos; do
+            gh release download "$(cat libs/version.txt)" -R AIOStreams/libs -p "libs-$system.zip"
+          done
+          shasum -a 256 -c --ignore-missing libs/SHA256SUMS
+          for system in ios tvos; do
+            mkdir -p "libs/prebuilt/$system"
+            unzip -q "libs-$system.zip" -d "libs/prebuilt/$system"
+          done
+      - run: npm ci --prefix dom
+      - run: node scripts/sources.mjs
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about
+      - name: Framework
+        run: |
+          scripts/apple.sh
+          cargo about generate --format json --manifest-path crates/apple/Cargo.toml --target aarch64-apple-ios -o "$RUNNER_TEMP/crates.json"
+          name="${{ inputs.tag || github.ref_name }}"
+          node scripts/licenses.mjs target/apple/licenses.json --renderer "${name#apple-}" \
+            --crates "$RUNNER_TEMP/crates.json" --libs libs/prebuilt/ios/licenses
+          mkdir dist
+          (cd target/apple && zip -qry "$GITHUB_WORKSPACE/dist/renderer-apple.zip" Renderer.xcframework licenses.json)
+          (cd dist && shasum -a 256 renderer-apple.zip > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: renderer-apple
+          path: dist
+      - name: Publish
+        if: startsWith(github.ref, 'refs/tags/') || inputs.tag != ''
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: gh release create "$TAG" renderer-apple.zip SHA256SUMS --target "$GITHUB_SHA" --generate-notes
