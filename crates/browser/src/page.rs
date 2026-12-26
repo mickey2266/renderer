@@ -4,7 +4,7 @@ use crate::net::{Client, Order, Pool};
 use crate::pictures::Pictures;
 use crate::saved::{self, Job};
 use crate::sockets::{News, Sockets};
-use crate::threads::NORMAL;
+use crate::threads::{NORMAL, set_page_priority};
 use crate::trace::section;
 use crate::{
     App, Files, Handle, Key, Message, PointerInput, PointerKind, Setup, Wheel, Window, calls,
@@ -161,6 +161,7 @@ impl View {
 }
 /// Runs the page, and again each time it reloads, until it is stopped.
 pub fn run(setup: Setup, from: Receiver<Message>, handle: Handle) {
+    set_page_priority();
     for folder in [&setup.cache, &setup.data] {
         let _ = std::fs::create_dir_all(folder);
     }
