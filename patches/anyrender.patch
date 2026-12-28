@@ -1,5 +1,5 @@
 diff --git a/crates/anyrender/src/lib.rs b/crates/anyrender/src/lib.rs
-index 0f2b5c5..80f5a55 100644
+index 0f2b5c5..ab9304d 100644
 --- a/crates/anyrender/src/lib.rs
 +++ b/crates/anyrender/src/lib.rs
 @@ -55,6 +55,8 @@ mod shapes;
@@ -7,7 +7,7 @@ index 0f2b5c5..80f5a55 100644
  mod box_shadow;
  pub use box_shadow::*;
 +mod motion;
-+pub use motion::{Motion, Still, Timeline};
++pub use motion::{Motion, Sides, Still, Timeline};
  mod null_backend;
  pub use null_backend::*;
  pub mod recording;
@@ -21,7 +21,7 @@ index 0f2b5c5..80f5a55 100644
  /// Abstraction for drawing a 2D scene
  pub trait PaintScene: RenderContext {
      /// Removes all content from the scene
-@@ -302,6 +307,51 @@ pub trait PaintScene: RenderContext {
+@@ -302,6 +307,59 @@ pub trait PaintScene: RenderContext {
  
      // --- Provided methods
  
@@ -54,6 +54,14 @@ index 0f2b5c5..80f5a55 100644
 +
 +    fn end_scrolled(&mut self) {}
 +
++    /// Starts a box that sticks to the sides of `scroller`, across and down, painted with it scrolled to `at`, which
++    /// the scene keeps in view as it scrolls it. Closed with [`end_scrolled`](Self::end_scrolled). Returns false if
++    /// it has to be drawn as it is now.
++    fn begin_stuck(&mut self, scroller: u64, at: Vec2, sides: [Sides; 2]) -> bool {
++        let _ = (scroller, at, sides);
++        false
++    }
++
 +    /// Starts content that fades as one picture, closed with [`end_flat`](Self::end_flat).
 +    fn begin_flat(&mut self) {}
 +
@@ -75,10 +83,10 @@ index 0f2b5c5..80f5a55 100644
          scene.replay(self, scene_transform);
 diff --git a/crates/anyrender/src/motion.rs b/crates/anyrender/src/motion.rs
 new file mode 100644
-index 0000000..ca2fa7b
+index 0000000..c4b544f
 --- /dev/null
 +++ b/crates/anyrender/src/motion.rs
-@@ -0,0 +1,67 @@
+@@ -0,0 +1,88 @@
 +//! Content that a scene moves and fades without being drawn again.
 +
 +use kurbo::Affine;
@@ -144,5 +152,26 @@ index 0000000..ca2fa7b
 +            (Some(one), Some(next)) => one.toward(next, at - first as f64),
 +            _ => self.stills.last().copied().unwrap_or(Still::AT_REST),
 +        }
++    }
++}
++
++/// What holds a sticky box along one axis, as it is painted: for each side of the scroller, how far past it the box
++/// is, and the most it may be moved for that, in device pixels.
++#[derive(Clone, Copy, Default, PartialEq, Debug)]
++pub struct Sides {
++    pub near: Option<[f64; 2]>,
++    pub far: Option<[f64; 2]>,
++}
++
++impl Sides {
++    /// How far the box is moved once the scroller has scrolled by `by` more.
++    pub fn shift(&self, by: f64) -> f64 {
++        let far = self
++            .far
++            .map_or(0.0, |[over, most]| -(over - by).min(most).max(0.0));
++        let near = self.near.map_or(0.0, |[over, most]| {
++            (over + by - far).min(most - far).max(0.0)
++        });
++        far + near
 +    }
 +}
