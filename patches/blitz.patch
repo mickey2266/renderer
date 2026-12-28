@@ -5361,6 +5361,84 @@ index f1c0a90..4036272 100644
          }
      };
  
+diff --git a/packages/blitz-paint/src/layers.rs b/packages/blitz-paint/src/layers.rs
+index 17764ca..f1779ec 100644
+--- a/packages/blitz-paint/src/layers.rs
++++ b/packages/blitz-paint/src/layers.rs
+@@ -3,13 +3,9 @@ use kurbo::{Affine, Shape};
+ use peniko::{BlendMode, Fill};
+ use std::{cell::Cell, sync::Arc};
+ 
+-const LAYER_LIMIT: u32 = 1024;
+-
+ #[derive(Default)]
+ pub(crate) struct LayerManager {
+-    layers_used: Cell<u32>,
+     layer_depth: Cell<u32>,
+-    layers_wanted: Cell<u32>,
+ 
+     #[allow(unused)] // Only used for debugging. Enabled as required.
+     layer_depth_used: Cell<u32>,
+@@ -58,15 +54,7 @@ impl LayerManager {
+         if !condition {
+             return false;
+         }
+-        self.layers_wanted.update(|x| x + 1);
+-
+-        // Check if clips are above limit
+-        let layers_available = self.layers_used.get() <= LAYER_LIMIT;
+-        if !layers_available {
+-            return false;
+-        }
+ 
+-        // Actually push the layer
+         if blend_mode == BlendMode::default()
+             && opacity == 1.0
+             && filter.is_none()
+@@ -86,7 +74,6 @@ impl LayerManager {
+         };
+ 
+         // Update accounting
+-        self.layers_used.update(|x| x + 1);
+         self.layer_depth.update(|x| x + 1);
+         self.layer_depth.update(|x| x.max(self.layer_depth.get()));
+ 
+@@ -159,23 +146,20 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn disabled_or_exhausted_layers_do_not_pop() {
++    fn disabled_layers_do_not_pop() {
+         let manager = LayerManager::default();
+         let mut scene = Scene::new();
+-        for condition in [false, true] {
+-            manager.layers_used.set(LAYER_LIMIT + 1);
+-            manager.maybe_with_layer(
+-                &mut scene,
+-                condition,
+-                Mix::Multiply.into(),
+-                1.0,
+-                Affine::IDENTITY,
+-                &Rect::ZERO,
+-                None,
+-                None,
+-                |_| {},
+-            );
+-        }
++        manager.maybe_with_layer(
++            &mut scene,
++            false,
++            Mix::Multiply.into(),
++            1.0,
++            Affine::IDENTITY,
++            &Rect::ZERO,
++            None,
++            None,
++            |_| {},
++        );
+         assert!(scene.commands.is_empty());
+     }
+ }
 diff --git a/packages/blitz-paint/src/lib.rs b/packages/blitz-paint/src/lib.rs
 index 448797a..e7a8f22 100644
 --- a/packages/blitz-paint/src/lib.rs
