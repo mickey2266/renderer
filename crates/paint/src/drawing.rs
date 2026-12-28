@@ -4,7 +4,7 @@ use crate::pictures::Blur;
 use crate::ramps::WIDTH;
 use crate::shapes::Rounded;
 use crate::tint::Tint;
-use anyrender::Motion;
+use anyrender::{Motion, Sides};
 use kurbo::{Rect, Vec2};
 use std::sync::Arc;
 
@@ -217,12 +217,26 @@ pub enum Place {
     /// How far from where it was drawn, in whole pixels so that its text stays as sharp.
     Moved(Vec2),
     Moving(Motion),
-    /// Moved as far as the scroller is scrolled from `at`, the other way if it is pinned to where it shows.
+    /// Moved as far as the scroller is scrolled from `at`, or if it is pinned to where it shows, the other way and
+    /// against what boxes it is in stick by, which had stuck as far as `around` then.
     Scrolled {
         scroller: u64,
         at: Vec2,
         is_pinned: bool,
+        around: Vec2,
     },
+    /// Moved to stay in view as the scroller is scrolled from `at`, in boxes that had stuck as far as `around` then.
+    Stuck {
+        scroller: u64,
+        at: Vec2,
+        sides: [Sides; 2],
+        around: Vec2,
+    },
+}
+
+/// How far a sticky box is moved once its scroller has scrolled by `by` more.
+pub fn shift_of([across, down]: &[Sides; 2], by: Vec2) -> Vec2 {
+    Vec2::new(across.shift(by.x), down.shift(by.y))
 }
 
 impl Drawing {
