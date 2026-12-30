@@ -44,6 +44,8 @@ objc2-core-text = { version = "0.3", features = ["objc2-core-graphics"] }
 parley = { version = "0.14", default-features = false, features = ["std"] }
 peniko = "0.6"
 rusqlite = { version = "0.37", features = ["bundled"] }
+rustls = { version = "0.23", default-features = false }
+rustls-platform-verifier = "0.7"
 serde_json = "1"
 skrifa = "0.50"
 stylo = "0.26"

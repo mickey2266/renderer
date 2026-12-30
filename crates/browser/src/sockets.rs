@@ -4,8 +4,8 @@ use std::sync::Arc;
 use tokio::runtime;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
-use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::{Connector, connect_async_tls_with_config};
 
 pub enum News {
     Open,
@@ -66,8 +66,21 @@ impl Sockets {
     }
 }
 
+/// The system's trust, as `net::Client` has.
+#[cfg(target_vendor = "apple")]
+fn trust() -> Option<Connector> {
+    use rustls_platform_verifier::ConfigVerifierExt;
+    let config = rustls::ClientConfig::with_platform_verifier().ok()?;
+    Some(Connector::Rustls(Arc::new(config)))
+}
+
+#[cfg(not(target_vendor = "apple"))]
+fn trust() -> Option<Connector> {
+    None
+}
+
 async fn talk(id: u32, url: &str, mut from: UnboundedReceiver<String>, tell: &Tell) {
-    let Ok((socket, _)) = connect_async(url).await else {
+    let Ok((socket, _)) = connect_async_tls_with_config(url, None, false, trust()).await else {
         return;
     };
     tell(id, News::Open);

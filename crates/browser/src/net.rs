@@ -114,8 +114,15 @@ impl Client {
             .http_status_as_error(false)
             .timeout_connect(Some(Duration::from_secs(10)))
             .timeout_global(Some(Duration::from_secs(60)))
-            .max_idle_connections_per_host(6)
-            .build();
+            .max_idle_connections_per_host(6);
+        // The system's trust, so a server signed by a CA the person installed works.
+        #[cfg(target_vendor = "apple")]
+        let config = config.tls_config(
+            ureq::tls::TlsConfig::builder()
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        );
+        let config = config.build();
         Self {
             agent: config.into(),
             user_agent: user_agent.into(),

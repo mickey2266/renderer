@@ -39,3 +39,8 @@ zune-jpeg.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_vendor = "apple"))'.dependencies]
 libc.workspace = true
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+rustls.workspace = true
+rustls-platform-verifier.workspace = true
+ureq = { workspace = true, features = ["platform-verifier"] }
