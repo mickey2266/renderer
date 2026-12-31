@@ -233,7 +233,7 @@ fn is_skipped(doc: &BaseDocument, id: NodeId) -> bool {
 }
 
 /// Nothing for a hidden box, which still has its last layout.
-fn rect_of(doc: &BaseDocument, id: NodeId) -> Option<Rect> {
+pub(crate) fn rect_of(doc: &BaseDocument, id: NodeId) -> Option<Rect> {
     let tree = doc.tree();
     if !is_displayed(doc, id) {
         return None;

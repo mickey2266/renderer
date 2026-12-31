@@ -5093,10 +5093,10 @@ index d92a84a..df30ca6 100644
      /// Remove the node with the given id, returning it if it was still live.
 diff --git a/packages/blitz-dom/src/view_transition.rs b/packages/blitz-dom/src/view_transition.rs
 new file mode 100644
-index 0000000..c312dce
+index 0000000..83c0e85
 --- /dev/null
 +++ b/packages/blitz-dom/src/view_transition.rs
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,59 @@
 +//! What view transitions show in place of the page.
 +
 +use crate::node::NodeFlags;
@@ -5109,8 +5109,9 @@ index 0000000..c312dce
 +pub enum View {
 +    /// What the scene keeps under `id`, which was painted with its corner at `origin`
 +    Kept { id: u64, origin: Point },
-+    /// An element that is painted apart, or the root for the page without those
-+    Live(NodeId),
++    /// An element that is painted apart, or the root for the page without those. Its box was put where its corner
++    /// was, at `origin`, and it moves on from there.
++    Live { id: NodeId, origin: Point },
 +}
 +
 +#[derive(Clone, PartialEq, Debug)]
@@ -5131,7 +5132,7 @@ index 0000000..c312dce
 +        if let Some(transition) = &transition {
 +            apart.insert(transition.overlay);
 +            apart.extend(transition.views.values().filter_map(|view| match view {
-+                View::Live(id) => Some(*id),
++                View::Live { id, .. } => Some(*id),
 +                View::Kept { .. } => None,
 +            }));
 +        }
@@ -5482,7 +5483,7 @@ index 17764ca..f1779ec 100644
      }
  }
 diff --git a/packages/blitz-paint/src/lib.rs b/packages/blitz-paint/src/lib.rs
-index 448797a..e7a8f22 100644
+index 448797a..cf375a7 100644
 --- a/packages/blitz-paint/src/lib.rs
 +++ b/packages/blitz-paint/src/lib.rs
 @@ -19,6 +19,7 @@ use std::collections::HashMap;
@@ -5524,7 +5525,7 @@ index 448797a..e7a8f22 100644
 +    painter.is_snapshot = true;
 +    painter.places.replace(std::mem::take(places));
 +    let viewport = Rect::new(0.0, 0.0, width as f64, height as f64);
-+    let corner = painter.render_part(scene, node_id, None, viewport);
++    let corner = painter.render_part(scene, node_id, Affine::IDENTITY, viewport);
 +    *places = painter.places.take();
 +    corner
 +}
@@ -5533,7 +5534,7 @@ index 448797a..e7a8f22 100644
  fn build_custom_widget_scenes(
      custom_widget_scenes: &mut CustomWidgetSceneMap,
 diff --git a/packages/blitz-paint/src/render.rs b/packages/blitz-paint/src/render.rs
-index fa8956d..23a2e4a 100644
+index fa8956d..8c893bf 100644
 --- a/packages/blitz-paint/src/render.rs
 +++ b/packages/blitz-paint/src/render.rs
 @@ -20,14 +20,18 @@ use crate::layers::LayerManager;
@@ -5790,18 +5791,18 @@ index fa8956d..23a2e4a 100644
 +    }
  
 -        self.render_element(scene, root_id, root_transform, viewport_clip_rect);
-+    /// Paints the page or a node painted apart, with its corner at `place` or where the page has it.
-+    /// Answers with that corner as the page has it.
++    /// Paints the page or a node painted apart, moved by `moved` from where the page has it.
++    /// Answers with the corner that the page has it at.
 +    pub(crate) fn render_part(
 +        &self,
 +        scene: &mut impl PaintScene,
 +        id: NodeId,
-+        place: Option<Affine>,
++        moved: Affine,
 +        clip_rect: Rect,
 +    ) -> Option<Point> {
 +        if self.root_element_id == Some(id) {
 +            let around = self.part.replace(None);
-+            self.render_page(scene, place.unwrap_or_default(), clip_rect);
++            self.render_page(scene, moved, clip_rect);
 +            self.part.set(around);
 +            return Some(Point::ORIGIN);
 +        }
@@ -5813,9 +5814,8 @@ index fa8956d..23a2e4a 100644
 +            .node_transform(node, parent)
 +            .transform_rect_bbox(own.to_rect());
 +        let corner = shown.origin();
-+        let moved = place.map(|place| place * Affine::translate(-corner.to_vec2()));
 +        let around = self.part.replace(Some(id));
-+        self.render_node(scene, id, moved.unwrap_or_default() * parent, clip_rect);
++        self.render_node(scene, id, moved * parent, clip_rect);
 +        self.part.set(around);
 +        Some(corner)
 +    }
@@ -5861,7 +5861,7 @@ index fa8956d..23a2e4a 100644
 -                    self.initial_x,
 -                    self.initial_y,
 -                );
-+            Some(View::Live(id)) => {
++            Some(View::Live { id, origin }) => {
 +                // Its box is where the page last had the element, before the scene's scroll.
 +                let scrolls_with_page = self.root_element_id != Some(*id)
 +                    && self
@@ -5870,7 +5870,8 @@ index fa8956d..23a2e4a 100644
 +                        .is_some_and(|node| !node.is_viewport_anchored());
 +                let is_scrolled = scrolls_with_page && self.begin_page_scrolled(scene, false);
 +                scene.begin_flat();
-+                self.render_part(scene, *id, Some(transform), clip_rect);
++                let moved = transform * Affine::translate(-origin.to_vec2());
++                self.render_part(scene, *id, moved, clip_rect);
 +                scene.end_flat();
 +                if is_scrolled {
 +                    scene.end_scrolled();

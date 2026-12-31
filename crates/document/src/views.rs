@@ -1,5 +1,6 @@
 //! View transitions: elements as they were on the screen, and as they are, in boxes of an overlay.
-use crate::{Document, motion};
+use crate::measure::rect_of;
+use crate::{Document, ROOT, motion};
 use blitz_dom::{View, ViewTransition};
 use blitz_traits::node_id::NodeId;
 use kurbo::Point;
@@ -48,7 +49,15 @@ impl Document {
                 id: *part as u64,
                 origin: *corner,
             }),
-            Shown::New(part) => self.id(*part).map(View::Live),
+            Shown::New(ROOT) => self.id(ROOT).map(|id| View::Live {
+                id,
+                origin: Point::ORIGIN,
+            }),
+            Shown::New(part) => self.id(*part).and_then(|id| {
+                let corner = rect_of(&self.doc, id)?.origin().to_vec2();
+                let origin = (corner * self.scale() as f64).to_point();
+                Some(View::Live { id, origin })
+            }),
         };
         let views = boxes
             .iter()
