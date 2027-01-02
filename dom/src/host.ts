@@ -80,7 +80,7 @@ interface Host {
   assFont?(node: number, name: string, data: Uint8Array): void;
   /** Font files' paths, a line each. */
   assFontFiles?(node: number, paths: string): void;
-  /** `video` (width, height), `frameRate`, `delay` in ms, `linePosition` in percent from the bottom, `fontScale` or `threads`. */
+  /** `video` (width, height), `frameRate`, `delay` in ms, `linePosition` in percent from the bottom, `sides` in pixels, `fontScale` or `threads`. */
   assSet?(node: number, name: string, value: number, other?: number): void;
   /** `none`, `scale` or `force`, a CSS `font-family` list, and colours as libass takes them. */
   assStyle?(node: number, how: string, fontFamily: string, color: number, outlineColor: number, backColor: number, outline: number, shadow: number, borderStyle: number, bold: boolean): void;

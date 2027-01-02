@@ -561,6 +561,7 @@ fn ass_set(page: &mut Page, call: &Call) {
         "frameRate" => Order::FrameRate(a),
         "delay" => Order::Delay(a),
         "linePosition" => Order::LinePosition(a),
+        "sides" => Order::Sides(a as i32),
         "fontScale" => Order::FontScale(a),
         "threads" => Order::Threads(a as i32),
         _ => return,

@@ -35,6 +35,8 @@ pub enum Order {
     /// In pixels of the screen.
     FrameSize(i32, i32),
     VideoSize(i32, i32),
+    /// Pixels of the picture past each side of the frame.
+    Sides(i32),
     FontScale(f64),
     LinePosition(f64),
     Style(ass::Override, ass::Style, Option<Face>),
@@ -400,6 +402,7 @@ impl Worker {
                 self.ass.set_frame_size(w, h);
             }
             Order::VideoSize(w, h) => self.ass.set_storage_size(w, h),
+            Order::Sides(sides) => self.ass.set_sides(sides),
             Order::FontScale(scale) => self.ass.set_font_scale(scale),
             Order::LinePosition(percent) => self.ass.set_line_position(percent),
             Order::Style(how, mut style, face) => {

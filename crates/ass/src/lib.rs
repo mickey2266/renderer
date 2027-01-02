@@ -52,6 +52,7 @@ pub struct Style {
 struct Settings {
     frame: (i32, i32),
     storage: (i32, i32),
+    sides: i32,
     font_scale: f64,
     line_position: f64,
     style: Option<(Override, Style)>,
@@ -262,6 +263,15 @@ impl Ass {
         });
     }
 
+    /// How many pixels of the picture lie past each side of the frame, where it is cropped to that. Unplaced lines are
+    /// then sized and wrapped to what shows, and placed ones stay with the picture.
+    pub fn set_sides(&mut self, sides: i32) {
+        self.set(Settings {
+            sides,
+            ..self.settings.clone()
+        });
+    }
+
     pub fn set_font_scale(&mut self, scale: f64) {
         self.set(Settings {
             font_scale: scale,
@@ -315,6 +325,10 @@ impl Ass {
             }
             if new.storage != old.storage {
                 sys::ass_set_storage_size(renderer, new.storage.0, new.storage.1);
+            }
+            if new.sides != old.sides {
+                sys::ass_set_margins(renderer, 0, 0, -new.sides, -new.sides);
+                sys::ass_set_use_margins(renderer, (new.sides != 0) as c_int);
             }
             if new.font_scale != old.font_scale {
                 sys::ass_set_font_scale(renderer, new.font_scale);

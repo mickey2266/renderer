@@ -88,6 +88,14 @@ unsafe extern "C" {
     pub fn ass_renderer_done(renderer: *mut Renderer);
     pub fn ass_set_frame_size(renderer: *mut Renderer, w: c_int, h: c_int);
     pub fn ass_set_storage_size(renderer: *mut Renderer, w: c_int, h: c_int);
+    pub fn ass_set_margins(
+        renderer: *mut Renderer,
+        top: c_int,
+        bottom: c_int,
+        left: c_int,
+        right: c_int,
+    );
+    pub fn ass_set_use_margins(renderer: *mut Renderer, use_margins: c_int);
     pub fn ass_set_font_scale(renderer: *mut Renderer, scale: c_double);
     pub fn ass_set_line_position(renderer: *mut Renderer, position: c_double);
     pub fn ass_set_fonts(

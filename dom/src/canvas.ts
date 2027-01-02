@@ -286,6 +286,10 @@ export class LibassContext {
   setLinePosition(percent: number) {
     this.#order((node) => host.assSet!(node, 'linePosition', percent));
   }
+  /** How many pixels of the picture lie past each side of the canvas, where it is cropped: lines the script leaves unplaced fit what shows. */
+  setSides(pixels: number) {
+    this.#order((node) => host.assSet!(node, 'sides', pixels));
+  }
   setFontScale(scale: number) {
     this.#order((node) => host.assSet!(node, 'fontScale', scale));
   }
