@@ -43,12 +43,23 @@ impl Document {
         let Some(overlay) = self.id(overlay) else {
             return;
         };
+        let mut origins = HashMap::new();
+        for (_, shown) in boxes {
+            let Shown::New(part) = shown else { continue };
+            let node = self.id(*part).and_then(|id| self.doc.get_node(id));
+            if node.is_some_and(|node| node.is_viewport_anchored()) {
+                origins.insert(*part, self.rect(*part).origin());
+            }
+        }
         let view = |shown: &Shown| match shown {
             Shown::Old(part) => self.parts.corners.get(part).map(|corner| View::Kept {
                 id: *part as u64,
                 origin: *corner,
             }),
-            Shown::New(part) => self.id(*part).map(View::Live),
+            Shown::New(part) => self.id(*part).map(|id| View::Live {
+                id,
+                origin: origins.get(part).copied(),
+            }),
         };
         let views = boxes
             .iter()
