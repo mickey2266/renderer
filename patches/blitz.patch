@@ -27,7 +27,7 @@ index 3396183..c17cfd1 100644
  
  [dir="ltr" i] {
 diff --git a/packages/blitz-dom/src/document.rs b/packages/blitz-dom/src/document.rs
-index 7cf4f49..a110013 100644
+index 7cf4f49..0c05f78 100644
 --- a/packages/blitz-dom/src/document.rs
 +++ b/packages/blitz-dom/src/document.rs
 @@ -1,6 +1,8 @@
@@ -477,7 +477,14 @@ index 7cf4f49..a110013 100644
                      let layer_image = node.element_data_mut().and_then(|el| {
                          let images = match image_type {
                              ImageType::Background(_) => &mut el.background_images,
-@@ -1825,6 +2020,15 @@ impl BaseDocument {
+@@ -1819,12 +2014,22 @@ impl BaseDocument {
+                     {
+                         layer_image.status = Status::Ok;
+                         layer_image.image = image.clone();
++                        node.insert_damage(style::selector_parser::RestyleDamage::REPAINT);
+                     }
+                 }
+             }
          }
      }
  
@@ -493,7 +500,7 @@ index 7cf4f49..a110013 100644
      /// Snapshot the node's pre-mutation state (element state and attributes) ahead of
      /// an attribute mutation, so that the next style traversal can diff selector matches
      /// then-vs-now and invalidate the affected elements. `attr` is the attribute about to
-@@ -1849,6 +2053,7 @@ impl BaseDocument {
+@@ -1849,6 +2054,7 @@ impl BaseDocument {
          // makes Stylo's invalidation unwrap its (absent) primary style and panic.
          let has_been_styled = node.primary_styles().is_some();
          if !has_been_styled {
@@ -501,7 +508,7 @@ index 7cf4f49..a110013 100644
              return;
          }
  
-@@ -1991,11 +2196,12 @@ impl BaseDocument {
+@@ -1991,11 +2197,12 @@ impl BaseDocument {
              viewport.window_size.0 as f32 / scale,
              viewport.window_size.1 as f32 / scale,
          );
@@ -516,7 +523,7 @@ index 7cf4f49..a110013 100644
              // The point is within the viewport but over no box: the root element
              // (which covers the viewport in an HTML document) is the hit target
              return self.try_root_element().map(|root| root.id);
-@@ -2506,6 +2712,12 @@ impl BaseDocument {
+@@ -2506,6 +2713,12 @@ impl BaseDocument {
          true
      }
  
@@ -529,7 +536,7 @@ index 7cf4f49..a110013 100644
      /// Re-resolve hover state against the current layout using the last known
      /// pointer position.
      ///
-@@ -2773,6 +2985,11 @@ impl BaseDocument {
+@@ -2773,6 +2986,11 @@ impl BaseDocument {
          self.frame_time - self.time_origin
      }
  
@@ -541,7 +548,7 @@ index 7cf4f49..a110013 100644
      pub fn is_animating(&self) -> bool {
          #[cfg(feature = "custom-widget")]
          let custom_widget_is_animating = self.custom_widget_nodes.iter().any(|&node_id| {
-@@ -2836,6 +3053,7 @@ impl BaseDocument {
+@@ -2836,6 +3054,7 @@ impl BaseDocument {
          if changes.is_empty() {
              return;
          }
@@ -549,7 +556,7 @@ index 7cf4f49..a110013 100644
  
          let media_data = make_media_data(&self.viewport, self.media_type.clone());
          let device = self.stylist.device_mut();
-@@ -2946,6 +3164,13 @@ impl BaseDocument {
+@@ -2946,6 +3165,13 @@ impl BaseDocument {
          }
      }
  
@@ -563,7 +570,7 @@ index 7cf4f49..a110013 100644
      pub fn stylist_device(&mut self) -> &Device {
          self.flush_pending_device_changes();
          self.stylist.device()
-@@ -3228,6 +3453,31 @@ impl BaseDocument {
+@@ -3228,6 +3454,31 @@ impl BaseDocument {
          self.find_element_by_tag_name(&local_name!("title"))
      }
  
@@ -595,7 +602,7 @@ index 7cf4f49..a110013 100644
      pub fn with_text_input(
          &mut self,
          node_id: NodeId,
-@@ -3250,7 +3500,7 @@ impl BaseDocument {
+@@ -3250,7 +3501,7 @@ impl BaseDocument {
  
      /// Recompute the scroll offset of the text input at `node_id` (if any) so that its caret
      /// remains visible within the input's content box.
@@ -604,7 +611,7 @@ index 7cf4f49..a110013 100644
          let Some(node) = self.nodes.get_mut(node_id) else {
              return;
          };
-@@ -3272,7 +3522,7 @@ impl BaseDocument {
+@@ -3272,7 +3523,7 @@ impl BaseDocument {
              let Some(element) = node.element_data() else {
                  return false;
              };

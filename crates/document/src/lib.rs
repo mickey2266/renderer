@@ -36,6 +36,7 @@ use resources::Provider;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use style::device::Device;
 
@@ -144,6 +145,7 @@ pub struct Next {
 
 pub struct Document {
     doc: HtmlDocument,
+    has_answered: Arc<AtomicBool>,
     nodes: HashMap<u32, NodeId>,
     numbers: HashMap<NodeId, u32>,
     /// Boxes whose size is watched, with the size last told.
@@ -191,13 +193,18 @@ impl Document {
             more_contrast: preferences.more_contrast,
             ..Viewport::new(0, 0, 1.0, ColorScheme::Dark)
         });
+        let has_answered = Arc::new(AtomicBool::new(false));
+        let provider = Provider {
+            resources,
+            has_answered: has_answered.clone(),
+        };
         let config = DocumentConfig {
             base_url: Some("file:///".into()),
             ua_stylesheets: vec![
                 UserAgentStylesheet::default_sheet(),
                 UserAgentStylesheet::parse(include_str!("views.css")),
             ],
-            net_provider: Some(Arc::new(Provider(resources))),
+            net_provider: Some(Arc::new(provider)),
             viewport: Some(viewport),
             #[cfg(feature = "system-fonts")]
             font_ctx: Some(fonts::system()),
@@ -229,6 +236,7 @@ impl Document {
             is_late: false,
             painted: 0.0,
             last_begun: 0.0,
+            has_answered,
             doc,
         }
     }
@@ -491,6 +499,16 @@ impl Document {
         self.is_current = false;
     }
 
+    fn resolve(&mut self) {
+        self.has_answered.store(false, Relaxed);
+        self.doc.resolve_at_frame_time();
+        // A picture named by a style is asked for as that is resolved. One that is there at once, such as a data URL's,
+        // would otherwise not show until something else has the page painted again.
+        if self.has_answered.swap(false, Relaxed) {
+            self.doc.resolve_at_frame_time();
+        }
+    }
+
     /// Brings styles and layout up to date.
     fn settle(&mut self) {
         self.time();
@@ -503,7 +521,7 @@ impl Document {
             self.anchors()
         };
         (self.is_settled, self.is_current) = (true, true);
-        self.doc.resolve_at_frame_time();
+        self.resolve();
         self.hold(anchors);
     }
 
@@ -551,7 +569,7 @@ impl Document {
         (self.painted, self.last_begun) = (self.now, self.now);
         let (motions, has_others) = motion::motions(&self.doc, &self.tracks);
         if self.doc.set_motions(motions) {
-            self.doc.resolve_at_frame_time();
+            self.resolve();
         }
         self.doc.set_has_active_animations(has_others);
         let ends = self.doc.motions().values().filter_map(|m| m.end());

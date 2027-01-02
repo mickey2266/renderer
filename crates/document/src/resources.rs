@@ -1,5 +1,6 @@
 use blitz_traits::net::{Bytes, NetHandler, NetProvider, Request, http::header::ACCEPT};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// A picture the host decodes when it is drawn, so the document only knows its size.
 #[derive(Clone, Copy)]
@@ -27,7 +28,11 @@ pub trait Resources: Send + Sync {
     fn download(&self, url: String, done: Box<dyn FnOnce(Option<Picture>) + Send>);
 }
 
-pub(crate) struct Provider(pub Arc<dyn Resources>);
+pub(crate) struct Provider {
+    pub resources: Arc<dyn Resources>,
+    /// Set when something was there at once, which the document takes up as it is next resolved.
+    pub has_answered: Arc<AtomicBool>,
+}
 
 impl NetProvider for Provider {
     fn fetch(&self, _document: usize, request: Request, handler: Box<dyn NetHandler>) {
@@ -41,15 +46,16 @@ impl NetProvider for Provider {
                 Some(p) => handler.bytes(url, Bytes::from(p.stand_in())),
                 None => handler.error(url, "no picture".into()),
             };
-            return self.0.download(request.url.into(), Box::new(done));
+            return self.resources.download(request.url.into(), Box::new(done));
         }
         let name = request.url.path().trim_start_matches('/');
         let file = if request.url.scheme() == "data" {
             contents(&url)
         } else {
-            let picture = self.0.picture(name);
-            picture.map_or_else(|| self.0.read(name), |p| Some(p.stand_in()))
+            let picture = self.resources.picture(name);
+            picture.map_or_else(|| self.resources.read(name), |p| Some(p.stand_in()))
         };
+        self.has_answered.store(true, Relaxed);
         match file {
             Some(file) => handler.bytes(url, Bytes::from(file)),
             None => handler.error(url, format!("no {name}")),
