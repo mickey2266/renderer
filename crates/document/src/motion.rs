@@ -20,6 +20,9 @@ const STEP: f64 = 1000.0 / 60.0;
 const SCROLL_STEP: f64 = 8.0;
 /// Longer ones get longer steps.
 const MOST_STEPS: f64 = 120.0;
+/// Of a step, by which a length can be off from rounding. One step more than a script's animation has values for would
+/// play one of them twice, and what moves would stop for a frame.
+const SLACK: f64 = 1e-3;
 /// As a cosine. What lies between two steps is drawn smaller the more they turn.
 const FARTHEST_TURN: f64 = 0.96;
 
@@ -165,7 +168,7 @@ impl Mover<'_> {
         if all.repeats && parts > 1 || length <= 0.0 {
             return None;
         }
-        let steps = (length / STEP).ceil().min(MOST_STEPS);
+        let steps = (length / STEP - SLACK).ceil().clamp(1.0, MOST_STEPS);
         let frames = (0..=steps as usize).map(|i| {
             // What an animation ends with is gone once it has ended.
             let now = (all.start + i as f64 * length / steps).min(all.end - 0.01);

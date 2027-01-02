@@ -186,6 +186,8 @@ const running = new Set<Animation>();
 
 const STEP_MS = 1000 / 60;
 const MOST_STEPS = 120;
+/** Of a step, by which a length can be off from rounding. The host counts the steps the same way. */
+const SLACK = 1e-3;
 let lastId = 0;
 
 export class Animation extends EventTarget {
@@ -292,7 +294,7 @@ export class Animation extends EventTarget {
     const lead = this.#fillsBackwards ? this.#delay : 0;
     const start = started + this.#delay - lead;
     const length = lead + this.#duration;
-    const steps = Math.min(MOST_STEPS, Math.ceil(length / STEP_MS));
+    const steps = Math.max(1, Math.min(MOST_STEPS, Math.ceil(length / STEP_MS - SLACK)));
     for (const [property, stops] of this.#tracks) {
       const values = Array.from({ length: steps + 1 }, (_, i) => {
         const time = Math.max(0, (i * length) / steps - lead);
