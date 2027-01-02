@@ -85,7 +85,7 @@ pub const ALL: &[(&str, Handler)] = &[
         };
         c.give_bool(
             p.document
-                .animate(c.node(0), c.node(1), c.text(2), c.text(3), span),
+                .animate(c.node(0), c.node(1), c.text(2), c.text(3), span, c.flag(7)),
         )
     }),
     ("stopAnimating", |p, c| {

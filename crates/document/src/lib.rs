@@ -433,8 +433,9 @@ impl Document {
         property: &str,
         values: &str,
         span: Span,
+        is_timed: bool,
     ) -> bool {
-        let track = Track::new(&self.doc, animation, property, values, span);
+        let track = Track::new(&self.doc, animation, property, values, span, is_timed);
         let (Some(id), Some(track)) = (self.id(number), track) else {
             return false;
         };
@@ -538,7 +539,7 @@ impl Document {
         motion::begin(&self.doc, with_frame.clone(), at);
         let tracks = self.tracks.values_mut().flatten();
         let mut begun = tracks
-            .filter(|t| with_frame.contains(&t.span.start))
+            .filter(|t| !t.is_timed && with_frame.contains(&t.span.start))
             .peekable();
         let has_any = begun.peek().is_some();
         for track in begun {

@@ -34,6 +34,8 @@ pub struct Track {
     css: Vec<String>,
     values: Vec<AnimationValue>,
     pub span: Span,
+    /// Whether the script said when it starts, rather than it starting as it is first shown.
+    pub is_timed: bool,
 }
 
 /// In milliseconds.
@@ -52,6 +54,7 @@ impl Track {
         property: &str,
         values: &str,
         span: Span,
+        is_timed: bool,
     ) -> Option<Self> {
         let css: Vec<String> = values.lines().map(String::from).collect();
         let values = css.iter().map(|value| doc.motion_value(property, value));
@@ -61,6 +64,7 @@ impl Track {
             values: values.collect::<Option<_>>()?,
             css,
             span,
+            is_timed,
         })
     }
 

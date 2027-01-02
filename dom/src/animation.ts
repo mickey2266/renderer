@@ -208,6 +208,8 @@ export class Animation extends EventTarget {
   readonly #number = ++lastId;
   /** Set by its first frame, as a browser's animations wait for one. */
   #started: number | null = null;
+  /** Whether a script said when it started. It then did, whenever it is first shown, as one that carries another on has to. */
+  #isTimed = false;
   /** Whether the host moves it without the page, and tried to. */
   #isHanded: boolean | undefined;
   #held: number | null = null;
@@ -261,7 +263,9 @@ export class Animation extends EventTarget {
   }
   set startTime(time) {
     this.#takeBack();
-    if (time !== null) this.#started = Number(time);
+    if (time === null) return;
+    this.#started = Number(time);
+    this.#isTimed = true;
   }
 
   /** Says when the page has to be painted for it next. */
@@ -281,7 +285,7 @@ export class Animation extends EventTarget {
     return now;
   }
   beginLate(late: number) {
-    if (this.#started === currentFrame()) this.#started += late;
+    if (!this.#isTimed && this.#started === currentFrame()) this.#started += late;
   }
   get #fillsBackwards() {
     return ['backwards', 'both'].includes(this.#fill);
@@ -300,7 +304,7 @@ export class Animation extends EventTarget {
         const time = Math.max(0, (i * length) / steps - lead);
         return valueAt(stops, this.#ease(Math.min(1, time / this.#duration)));
       });
-      if (!host.animate(number, this.#number, property, values.join('\n'), start, start + length, repeats)) {
+      if (!host.animate(number, this.#number, property, values.join('\n'), start, start + length, repeats, this.#isTimed)) {
         host.stopAnimating(number, this.#number);
         return false;
       }

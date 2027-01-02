@@ -34,7 +34,7 @@ interface Host {
    * Plays values, one to a line, at even steps from `start` to `end` without the page. False for properties or
    * values it can't do that with.
    */
-  animate(node: number, animation: number, property: string, values: string, start: number, end: number, repeats: boolean): boolean;
+  animate(node: number, animation: number, property: string, values: string, start: number, end: number, repeats: boolean, isTimed: boolean): boolean;
   /** Leaves the node's properties as they are. */
   stopAnimating(node: number, animation: number): void;
   /** Of what `rect` and the like answer with, in ms. */
