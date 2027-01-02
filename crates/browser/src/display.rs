@@ -324,8 +324,10 @@ impl Shown {
                 self.timing.log(tally);
             }
             let began = Instant::now();
-            let lead = self.timing.lead();
-            let drawn = section(c"subtitles", || self.subtitles.show(painter, lead));
+            // Held, they would hold the page's own frames up.
+            let holds = !self.is_due && !self.is_moving;
+            let (least, lead) = (self.timing.least(), self.timing.lead(holds));
+            let drawn = section(c"subtitles", || self.subtitles.show(painter, least, lead));
             self.subtitles_due = drawn.next;
             self.is_due |= drawn.is_changed;
             (drawn, began)
@@ -369,7 +371,17 @@ impl Shown {
                 let _ = done.send(painter.read_screen());
             }
             #[cfg(feature = "libass")]
-            self.timing.hands_over(began, subtitles.due);
+            if let Some(due) = subtitles.due {
+                self.timing.drew(began);
+                let hold = self.timing.hold(due);
+                if !hold.is_zero() {
+                    // Done by then.
+                    painter.flush();
+                    section(c"hold", || std::thread::sleep(hold));
+                }
+            }
+            #[cfg(feature = "libass")]
+            self.timing.hands_over(subtitles.due);
             section(c"swap", || self.screen.swap());
         }
     }

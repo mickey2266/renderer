@@ -22,6 +22,8 @@ const FRAME_MS: f64 = 1001.0 / 24.0;
 /// A clock this far from where the last one would be now was a seek.
 const JUMP_MS: f64 = 100.0;
 
+type Wake = Box<dyn Fn() + Send>;
+
 pub enum Order {
     /// A track from its header, whose events come as `Events`.
     Open(Vec<u8>),
@@ -115,8 +117,8 @@ struct Queue {
     generation: u64,
     /// The display knows no moment to wake for, so the next one queued wakes it.
     is_waited: bool,
-    /// How long before it shows the display takes a picture.
-    lead: Duration,
+    /// How long the display takes to show a picture.
+    least: Duration,
     tally: Tally,
 }
 
@@ -163,6 +165,7 @@ pub struct Layer {
     retired: Arc<Mutex<Vec<u64>>>,
     thread: Option<JoinHandle<()>>,
     shown: Option<Arc<Picture>>,
+    wake: Arc<Mutex<Wake>>,
 }
 
 impl Layer {
@@ -177,6 +180,7 @@ impl Layer {
         let queue: Arc<Mutex<Queue>> = Default::default();
         let masks = MaskStore::new(KEPT_BYTES);
         let retired = masks.retired();
+        let wake: Arc<Mutex<Wake>> = Arc::new(Mutex::new(Box::new(wake)));
         let mut ass = ass::Ass::new(default_font.as_deref(), fallback)?;
         ass.set_cache_mb(cache_mb);
         let worker = Worker {
@@ -189,7 +193,7 @@ impl Layer {
             took: Duration::ZERO,
             last: None,
             families: HashMap::new(),
-            wake: Box::new(wake),
+            wake: wake.clone(),
         };
         let thread = std::thread::Builder::new()
             .name("subtitles".into())
@@ -201,6 +205,7 @@ impl Layer {
             retired,
             thread: Some(thread),
             shown: None,
+            wake,
         })
     }
 
@@ -219,15 +224,24 @@ impl Layer {
             rate,
         };
         let mut queue = self.queue.lock().unwrap();
+        // What is ready stays as the video starts, pauses or changes speed: the pictures are the same. Not where it
+        // stopped before one that was already taken for the screen.
         let jumped = queue
             .clock
-            .is_none_or(|old| old.rate != rate || (old.at(now) - position_ms).abs() > JUMP_MS);
+            .is_none_or(|old| (old.at(now) - position_ms).abs() > JUMP_MS)
+            || rate == 0.0
+                && queue
+                    .moments
+                    .front()
+                    .is_some_and(|m| m.ms > position_ms + 1.0);
         queue.clock = Some(clock);
         if jumped {
             queue.drop_from(f64::NEG_INFINITY);
         }
         drop(queue);
         self.order(Order::Taken);
+        // The next picture is due at another time now.
+        (self.wake.lock().unwrap())();
     }
 
     /// The ids of masks let go of, whose places on the GPU can go.
@@ -235,18 +249,48 @@ impl Layer {
         &self.retired
     }
 
-    /// The picture to draw at `now` for it to show `lead` later, if another than the last, and when to draw the next.
-    pub fn take(&mut self, now: Instant, lead: Duration) -> (Option<Taken>, Option<Instant>) {
+    /// The picture to draw at `now`, if another than the last, and when to draw the next. What is drawn now shows
+    /// `least` later at the soonest; the one due next is taken up to `lead` before, for the display to hold until then.
+    pub fn take(
+        &mut self,
+        now: Instant,
+        least: Duration,
+        lead: Duration,
+    ) -> (Option<Taken>, Option<Instant>) {
+        let lead = lead.max(least);
         let mut queue = self.queue.lock().unwrap();
-        queue.lead = lead;
+        queue.least = least;
         let Some(clock) = queue.clock else {
             return (None, None);
         };
-        let ms = clock.at(now + lead);
+        let mut ms = clock.at(now + least);
         let mut taken = false;
         while queue.moments.get(1).is_some_and(|next| next.ms <= ms) {
             queue.moments.pop_front();
             taken = true;
+        }
+        // One that is over its time shows right away rather than the next in its time: the first after a seek, and one
+        // that stays, for which there'd be no telling the two apart. One that moves goes on to the next.
+        let is_waited_for = queue.moments.front().is_some_and(|m| {
+            let shown = self.shown.as_ref();
+            let next = queue.moments.get(1);
+            m.ms <= ms
+                && shown.is_none_or(|shown| !Arc::ptr_eq(&m.picture, shown))
+                && (m.is_catching_up || next.is_some_and(|n| Arc::ptr_eq(&m.picture, &n.picture)))
+        });
+        let early = clock.at(now + if is_waited_for { least } else { lead });
+        // One at a time, or those between would never show.
+        if let Some(next) = queue.moments.get(1).map(|next| next.ms)
+            && clock.rate > 0.0
+            && next <= early
+        {
+            queue.moments.pop_front();
+            (taken, ms) = (true, next);
+        } else if clock.rate > 0.0
+            && let Some(first) = queue.moments.front()
+            && first.ms <= early
+        {
+            ms = ms.max(first.ms);
         }
         let shown = queue.moments.front().filter(|m| m.ms <= ms);
         let is_another = |m: &&Moment| {
@@ -263,7 +307,8 @@ impl Layer {
             .or(queue.moments.front().filter(|m| m.ms > ms))
             .and_then(|next| clock.when(next.ms))
             .map(|due| due.checked_sub(lead).unwrap_or(due));
-        queue.is_waited |= next.is_none();
+        // While the video stands, a clock that moves it wakes the display.
+        queue.is_waited |= next.is_none() && (clock.rate > 0.0 || queue.moments.is_empty());
         if let Some(another) = &another {
             self.shown = Some(another.picture.clone());
             if another.due.is_some() {
@@ -305,7 +350,7 @@ struct Worker {
     /// What it rendered last, which an unchanged moment shares.
     last: Option<Arc<Picture>>,
     families: HashMap<(Option<PathBuf>, u32), String>,
-    wake: Box<dyn Fn() + Send>,
+    wake: Arc<Mutex<Wake>>,
 }
 
 impl Worker {
@@ -406,13 +451,12 @@ impl Worker {
                 return Duration::MAX;
             };
             // What the display takes now shows this much later.
-            let showing = Instant::now() + queue.lead;
+            let showing = Instant::now() + queue.least;
             let now = clock.at(showing);
             let again = queue.stale(now);
             let full = queue.moments.len() >= MOMENTS
                 || queue.bytes() >= self.most_bytes
-                || queue.moments.back().is_some_and(|m| m.ms > now + AHEAD_MS)
-                || (clock.rate == 0.0 && !queue.moments.is_empty());
+                || queue.moments.back().is_some_and(|m| m.ms > now + AHEAD_MS);
             if full && again.is_none() {
                 return Duration::MAX;
             }
@@ -420,10 +464,11 @@ impl Worker {
             let last = queue.moments.back().map(|last| last.ms);
             let ms = match last {
                 _ if again.is_some() => again.unwrap(),
-                _ if clock.rate == 0.0 => clock.position_ms,
+                None if clock.rate == 0.0 => clock.position_ms,
                 None => self.frame_at(now),
                 Some(last) => {
-                    let next = self.frame_at(last + self.frame_ms * 1.5);
+                    // A video that stood was drawn where it stood, which is hardly ever where a frame starts.
+                    let next = ((last / self.frame_ms + 1e-3).floor() + 1.0) * self.frame_ms;
                     if next + self.frame_ms <= now {
                         // Over already: on to the one that shows once this is rendered, or every later one would be
                         // as late or later.
@@ -450,7 +495,7 @@ impl Worker {
         queue.tally.slowest = queue.tally.slowest.max(took);
         let mut wakes = false;
         if is_again {
-            let now = queue.clock.map(|c| c.at(Instant::now() + queue.lead));
+            let now = queue.clock.map(|c| c.at(Instant::now() + queue.least));
             // Gone if it's over.
             if let Some(moment) = queue.moments.iter_mut().find(|m| m.ms == ms) {
                 moment.picture = picture;
@@ -469,7 +514,7 @@ impl Worker {
         wakes |= std::mem::take(&mut queue.is_waited);
         drop(queue);
         if wakes {
-            (self.wake)();
+            (self.wake.lock().unwrap())();
         }
         Duration::ZERO
     }

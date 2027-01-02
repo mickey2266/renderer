@@ -108,9 +108,9 @@ impl Layers {
         drop(gone);
     }
 
-    /// Draws the pictures due `lead` from now. Says whether there were any, since when they were due, and when to draw
-    /// the next.
-    pub fn show(&self, painter: &mut Painter, lead: Duration) -> Drawn {
+    /// Draws the pictures due `least` from now, and the next up to `lead` before it is. Says whether there were any,
+    /// when they're due, and when to draw the next.
+    pub fn show(&self, painter: &mut Painter, least: Duration, lead: Duration) -> Drawn {
         let mut shared = self.0.lock().unwrap();
         for key in shared.closed.drain(..) {
             painter.close_subtitles(key);
@@ -126,7 +126,7 @@ impl Layers {
                 shown.is_open = true;
                 drawn.is_changed = true;
             }
-            let (taken, next) = shown.layer.take(now, lead);
+            let (taken, next) = shown.layer.take(now, least, lead);
             if let Some(taken) = taken {
                 let retired = std::mem::take(&mut *shown.layer.retired().lock().unwrap());
                 painter.show_subtitles(shown.key, &taken.picture, &retired);

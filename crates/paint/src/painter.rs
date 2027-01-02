@@ -213,6 +213,11 @@ impl Painter {
         self.is_see_through = is_see_through;
     }
 
+    /// Has the GPU start on what was drawn, for a frame that isn't swapped at once.
+    pub fn flush(&self) {
+        unsafe { self.gl.flush() };
+    }
+
     /// Takes a recording to draw from now on. None may be left out, as each has only what changed since
     /// the last in the textures they share. `now` is when it is first drawn.
     pub fn take(&mut self, recording: Recording, now: f64) {
